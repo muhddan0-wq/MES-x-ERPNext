@@ -1,0 +1,5 @@
+# AppSmith data and backups stay on the host, never in git.
+appsmith-data/
+appsmith-backup*/
+*.tgz
+.env

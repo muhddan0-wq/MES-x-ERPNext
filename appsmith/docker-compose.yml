@@ -1,0 +1,30 @@
+# AppSmith MES application with its data on the host.
+#
+# Everything AppSmith keeps (embedded MongoDB, Redis, encryption keys in
+# configuration/docker.env, uploaded files, logs) lives under /appsmith-stacks.
+# Bind-mounting it to ./appsmith-data keeps the app's pages, queries and
+# datasources when the container or Docker stops, restarts or is recreated.
+#
+# Set APPSMITH_IMAGE to the image your existing container runs (see README.md):
+# a different tag would upgrade AppSmith and migrate the data in place.
+#
+#   docker compose -p mes_appsmith up -d
+#
+# On Windows Docker Desktop, use `create` then `start` if `up -d` hangs.
+
+name: mes_appsmith
+
+services:
+  appsmith:
+    image: ${APPSMITH_IMAGE:?Set APPSMITH_IMAGE to the image of your current AppSmith container, e.g. appsmith/appsmith-ce:v1.50}
+    container_name: mes-appsmith
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    volumes:
+      - ./appsmith-data:/appsmith-stacks
+    # Extra APPSMITH_* variables copied from `docker inspect` go in appsmith/.env
+    # (git-ignored). Secrets never go in this file.
+    env_file:
+      - path: .env
+        required: false
