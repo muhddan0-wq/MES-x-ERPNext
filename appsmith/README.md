@@ -106,6 +106,58 @@ For a backup without downtime, use AppSmith's own tool:
 To restore, stop the container, empty `appsmith-data/`, extract the tarball
 into it and start the container again.
 
+## Application export (`app/MES_TEST.json`)
+
+AppSmith export of the **MES TEST** application: 9 pages (Work Orders, Work Order
+Detail, New Plan, Schedule Board, Capacity, Workstation Queue, Shopfloor, Plant
+Dashboard, Shopfloor Admin), one REST datasource `ERPNext` and one `Erp` query
+per page.
+
+**The ERPNext API key is removed.** The datasource's `Authorization` header reads
+`token <ERPNEXT_API_KEY>:<ERPNEXT_API_SECRET>`. After importing, open
+**Datasources → ERPNext** in AppSmith and enter the real
+`token <key>:<secret>`. Never commit a re-export without removing it again.
+
+**Import:** AppSmith home → **Create new → Import** → choose `MES_TEST.json`. The
+datasource points at `http://host.docker.internal:8000` (ERPNext on the host).
+
+**Dependencies outside this repository:** each page is a custom widget that
+calls ERPNext as `POST /api/method/mes_*`. The page's `onCall` handler blocks
+any other path. Those methods are Frappe **API Server Scripts** stored in the
+ERPNext database, not in this repository or the export:
+
+`mes_work_orders`, `mes_work_order_detail`, `mes_work_order_action`,
+`mes_create_plan`, `mes_schedule_board`, `mes_reschedule_job_card`,
+`mes_workstation_load`, `mes_workstation_queue`, `mes_sf_jobs`, `mes_sf_job`,
+`mes_sf_scan`, `mes_sf_badge`, `mes_sf_progress`, `mes_sf_defect`,
+`mes_sf_issue`, `mes_sf_machine_issue`, `mes_sf_dashboard`, `mes_sf_admin`,
+`mes_wf_discover`, `mes_wf_workflow`
+
+**OEE status: not integrated with `repos/mes_oee`.** The Plant Dashboard shows
+Availability, Performance and Quality, but `mes_sf_dashboard` computes them,
+not the `mes_oee` engine. That engine has no API endpoint yet, so the app can't
+call it. The dashboard's definitions also differ from the engine's:
+
+| Figure | Plant Dashboard (`mes_sf_dashboard`) | `mes_oee` engine |
+| --- | --- | --- |
+| Availability | share of shift time machines were not stalled or down | run time / planned production time |
+| Performance | units done vs units expected by now on the plan | ideal cycle time × total count / run time |
+| Quality | good / (good + defective) | good / total count |
+| OEE | not shown | A × P × Q |
+
+To integrate, expose the engine as whitelisted Frappe methods (proposed in
+`docs/OEE-ARCHITECTURE-ASSESSMENT.md`) and point the dashboard at them.
+
+**Check the pages without AppSmith or ERPNext:**
+
+```bash
+node appsmith/tools/check_pages.js appsmith/app/MES_TEST.json [screenshot-dir]
+```
+
+This renders every page's widget in headless Chromium with a mocked AppSmith
+bridge. It fails on any uncaught JavaScript error. It doesn't test the ERPNext
+Server Scripts.
+
 ## Notes
 
 - Windows with the WSL2 backend: if the embedded MongoDB is slow or fails to
