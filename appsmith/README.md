@@ -133,20 +133,57 @@ ERPNext database, not in this repository or the export:
 `mes_sf_issue`, `mes_sf_machine_issue`, `mes_sf_dashboard`, `mes_sf_admin`,
 `mes_wf_discover`, `mes_wf_workflow`
 
-**OEE status: not integrated with `repos/mes_oee`.** The Plant Dashboard shows
-Availability, Performance and Quality, but `mes_sf_dashboard` computes them,
-not the `mes_oee` engine. That engine has no API endpoint yet, so the app can't
-call it. The dashboard's definitions also differ from the engine's:
+The exception is `mes_oee_dashboard`, which the `mes_oee` app in this repository
+installs (below).
 
-| Figure | Plant Dashboard (`mes_sf_dashboard`) | `mes_oee` engine |
+**OEE status: the Plant Dashboard's Availability, Performance, Quality and OEE
+come from the `mes_oee` engine** (`repos/mes_oee`, a Frappe app). The page makes
+two independent calls every 30 seconds:
+
+| Call | Supplies |
+| --- | --- |
+| `mes_sf_dashboard` (Server Script, not in this repo) | complete / plan / defects, units per hour, station tiles, event feed, defect-report charts |
+| `mes_oee_dashboard` → `mes_oee.api.get_oee` | the OEE card (plant figure, A × P × Q, per-station table, data-quality flags), the A / P / Q figures, the availability-by-station chart and the availability-loss pareto |
+
+If `mes_oee_dashboard` fails, the four figures show "–" with the error and the
+rest of the page still works. The page never computes OEE itself and does not
+fall back to the old `mes_sf_dashboard` percentages.
+
+**Why a Server Script wrapper and not a wider allowlist.** Every page's `onCall`
+handler only lets through paths matching `^/api/method/mes_[a-z_]+$`, so the
+widget cannot call the dotted `/api/method/mes_oee.api.get_oee`. Rather than
+widen that security check (it is repeated in all 9 pages, and the widget runs
+with the datasource's API key), the `mes_oee` app installs an API Server Script
+named `mes_oee_dashboard` that forwards to the whitelisted method with
+`frappe.call` (available in the Server Script sandbox; it runs the method with
+the caller's permissions). The script's source is
+`repos/mes_oee/mes_oee/server_scripts/mes_oee_dashboard.py`; `bench migrate`
+creates or refreshes it. If you would rather widen the regex, change the
+Plant Dashboard's `onCall` to `^/api/method/(mes_[a-z_]+|mes_oee\.api\.[a-z_]+)$`
+and call `mes_oee.api.get_oee` directly.
+
+Definitions now on the cards (the engine's, recorded in
+`docs/OEE-ARCHITECTURE-ASSESSMENT.md` section 8):
+
+| Figure | Before (`mes_sf_dashboard`) | Now (`mes_oee` engine) |
 | --- | --- | --- |
-| Availability | share of shift time machines were not stalled or down | run time / planned production time |
-| Performance | units done vs units expected by now on the plan | ideal cycle time × total count / run time |
-| Quality | good / (good + defective) | good / total count |
+| Availability | share of shift time machines were not stalled or down | operating time ÷ planned production time (Workstation working hours minus breaks and planned downtime) |
+| Performance | units done vs units expected by now on the plan | ideal cycle time × units made ÷ operating time |
+| Quality | good / (good + defective) reports | good ÷ total units (Job Card completed qty vs completed + process loss) |
 | OEE | not shown | A × P × Q |
 
-To integrate, expose the engine as whitelisted Frappe methods (proposed in
-`docs/OEE-ARCHITECTURE-ASSESSMENT.md`) and point the dashboard at them.
+"Plan: done vs expected by now" is still shown, under the units-per-hour chart,
+because it is plan attainment, not Performance.
+
+To change the widget, edit `tools/plant_dashboard.js` / `tools/plant_dashboard_oee.css`
+and run `python3 appsmith/tools/update_plant_dashboard.py`; it writes all four
+copies (srcDoc and uncompiledSrcDoc, edit and published page) into the export.
+
+![Plant Dashboard with engine figures](screenshots/plant-dashboard-oee.png)
+
+After re-importing the export: install the `mes_oee` app on the bench (see
+`repos/mes_oee/README.md`), check the Server Script `mes_oee_dashboard` exists,
+then open the Plant Dashboard.
 
 **Check the pages without AppSmith or ERPNext:**
 
@@ -155,8 +192,12 @@ node appsmith/tools/check_pages.js appsmith/app/MES_TEST.json [screenshot-dir]
 ```
 
 This renders every page's widget in headless Chromium with a mocked AppSmith
-bridge. It fails on any uncaught JavaScript error. It doesn't test the ERPNext
-Server Scripts.
+bridge. It fails on any uncaught JavaScript error. The Plant Dashboard is
+rendered three times: every call failing, with sample `mes_sf_dashboard` and
+`mes_oee_dashboard` replies (checks the engine figures and captions appear), and
+with only the engine call failing (checks the rest of the page still renders).
+It doesn't test the ERPNext Server Scripts; the `mes_oee` API has its own unit
+tests in `repos/mes_oee/tests`.
 
 ## Notes
 

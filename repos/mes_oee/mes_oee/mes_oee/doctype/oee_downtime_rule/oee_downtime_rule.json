@@ -1,0 +1,91 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:reason",
+ "creation": "2026-12-01 00:00:00.000000",
+ "description": "Whether a downtime reason is planned (not a loss) or unplanned. Reasons without a rule are unplanned.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "reason",
+  "planned",
+  "max_planned_minutes",
+  "category"
+ ],
+ "fields": [
+  {
+   "description": "Matched case-insensitively against Downtime Entry Stop Reason.",
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Reason",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "description": "Planned downtime is removed from planned production time.",
+   "fieldname": "planned",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Planned"
+  },
+  {
+   "depends_on": "planned",
+   "description": "Planned allowance per occurrence; time beyond it is unplanned. Empty = no limit.",
+   "fieldname": "max_planned_minutes",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Max Planned Minutes"
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Select",
+   "label": "Category",
+   "options": "\nBreakdown\nChangeover\nMaintenance\nMaterial\nQuality\nNo Work\nOther"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "MES OEE",
+ "name": "OEE Downtime Rule",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Manufacturing Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Manufacturing User"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

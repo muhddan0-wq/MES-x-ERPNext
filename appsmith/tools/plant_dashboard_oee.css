@@ -1,0 +1,16 @@
+/* ---- mes_oee OEE card (appsmith/tools/plant_dashboard_oee.css) ---- */
+.pd-card h3 .pd-h { text-transform: none; letter-spacing: 0; color: #8a95a3; font-weight: 400; font-size: 13px; margin-left: 8px; }
+.pd-row.oee { grid-template-columns: 220px 1fr; align-items: start; }
+.pd-formula { font-size: 15px; color: #3a4350; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.pd-oee { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pd-oee th { text-align: right; font-weight: 600; color: #6b7684; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px; border-bottom: 1px solid #d6d9dc; }
+.pd-oee td { text-align: right; padding: 5px 8px; border-bottom: 1px solid #e3e5e8; }
+.pd-oee th:first-child, .pd-oee td:first-child { text-align: left; }
+.pd-oee td.good { color: #2e7d3e; }
+.pd-oee td.mid { color: #c27c0e; }
+.pd-oee td.bad { color: #c0392b; }
+.pd-flag { display: inline-block; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%; background: #c27c0e; color: #fff; font-size: 11px; font-weight: 800; line-height: 16px; text-align: center; cursor: help; }
+.pd-note { margin-top: 8px; font-size: 13px; color: #7a4f00; background: #fff4e0; border-left: 3px solid #c27c0e; padding: 6px 8px; }
+.pd-note.err { color: #8b1d12; background: #fdecea; border-color: #c0392b; }
+@media (max-width: 1100px) { .pd-row.oee { grid-template-columns: 1fr; } }
+/* ---- end mes_oee OEE card ---- */

@@ -1,0 +1,135 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-01 00:00:00.000000",
+ "description": "Plant-wide OEE settings used by mes_oee.api.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "shift_section",
+  "default_shift_start",
+  "column_break_1",
+  "default_shift_end",
+  "calc_section",
+  "use_bom_operation_time",
+  "unknown_time_is_loss",
+  "targets_section",
+  "target_oee",
+  "target_availability",
+  "column_break_2",
+  "target_performance",
+  "target_quality"
+ ],
+ "fields": [
+  {
+   "fieldname": "shift_section",
+   "fieldtype": "Section Break",
+   "label": "Default shift"
+  },
+  {
+   "description": "Used for a Workstation with no Working Hours. Leave empty to skip such workstations.",
+   "fieldname": "default_shift_start",
+   "fieldtype": "Time",
+   "label": "Default Shift Start"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "default_shift_end",
+   "fieldtype": "Time",
+   "label": "Default Shift End"
+  },
+  {
+   "fieldname": "calc_section",
+   "fieldtype": "Section Break",
+   "label": "Calculation"
+  },
+  {
+   "default": "1",
+   "description": "Ideal cycle time = Job Card Expected Time Required / For Quantity when no OEE Cycle Standard exists for the workstation and item. Reported as standard_source = 'BOM operation time'.",
+   "fieldname": "use_bom_operation_time",
+   "fieldtype": "Check",
+   "label": "Use BOM Operation Time When No Cycle Standard"
+  },
+  {
+   "default": "1",
+   "fieldname": "unknown_time_is_loss",
+   "fieldtype": "Check",
+   "label": "Count Time With No Machine State As Loss"
+  },
+  {
+   "fieldname": "targets_section",
+   "fieldtype": "Section Break",
+   "label": "Targets"
+  },
+  {
+   "default": "85",
+   "fieldname": "target_oee",
+   "fieldtype": "Percent",
+   "label": "Target OEE"
+  },
+  {
+   "default": "90",
+   "fieldname": "target_availability",
+   "fieldtype": "Percent",
+   "label": "Target Availability"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "default": "95",
+   "fieldname": "target_performance",
+   "fieldtype": "Percent",
+   "label": "Target Performance"
+  },
+  {
+   "default": "99",
+   "fieldname": "target_quality",
+   "fieldtype": "Percent",
+   "label": "Target Quality"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "MES OEE",
+ "name": "OEE Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Manufacturing Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Manufacturing User"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

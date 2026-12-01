@@ -1,7 +1,11 @@
 # OEE + virtual machine simulation: architecture assessment
 
-Status: **assessment done; backend engine built and tested; UI and ERPNext wiring
-blocked.** Written 2026-12-01 by the scheduled "OEE module" task.
+Status: **engine built and tested; packaged as the Frappe app `mes_oee` with a
+whitelisted OEE API built from ERPNext data; the AppSmith Plant Dashboard shows the
+engine's A / P / Q / OEE.** Written 2026-12-01 by the scheduled "OEE module" task;
+updated the same day when the AppSmith export (`appsmith/app/MES_TEST.json`) arrived.
+Sections 1 and 3 describe the state before that; section 8 records what was built
+and the decisions taken on the open questions. Not yet verified on a running bench.
 
 ## 1. What the brief assumes vs. what this repository contains
 
@@ -42,10 +46,12 @@ application", "do not create disconnected demo data"). **That part was not done.
    It is the single code path for SIMULATED, MANUAL and AUTOMATED events.
 2. **A virtual machine simulator** that only emits events — **done, tested.**
 3. **Consistency analytics / SPC** — **done, tested.**
-4. Frappe doctypes + whitelisted API around the engine — **designed (below), not built.**
-   Needs a running bench to verify, and the target app to be confirmed.
-5. UI (configuration, simulator, dashboard, monitoring, performance screens) —
-   **not built**: the AppSmith app it must extend is not in this repository.
+4. Frappe doctypes + whitelisted API around the engine — **built** (section 8):
+   OEE Settings, OEE Cycle Standard, OEE Downtime Rule, `mes_oee.api.get_oee` and
+   `get_workstation_oee`. Unit-tested with frappe mocked; not yet run on a bench.
+5. UI — **Plant Dashboard done** (AppSmith export now in `appsmith/app/`): OEE card and
+   engine A / P / Q. Configuration, simulator, monitoring and performance screens
+   are still not built.
 
 ## 4. Engine design (built)
 
@@ -120,7 +126,7 @@ Day shift 08:00–16:30, breaks 10:00–10:15, 12:30–13:00, 15:00–15:15. Rul
 Planned Maintenance / No Work Scheduled planned; Changeover planned up to 15 min;
 everything else unplanned.
 
-## 5. Proposed data architecture (to build once the target app is confirmed)
+## 5. Proposed data architecture (partly built; see section 8 for what exists)
 
 Separate stores, raw records kept so history can be recalculated:
 
@@ -147,7 +153,7 @@ To avoid entering things twice: a defective UNIT event with a defect code
 pre-fills the Quality Inspection; a breakdown event pre-fills the machine-issue
 record; a scan of a serial resolves to its Production Run → Work Order.
 
-## 6. Open questions for the owner
+## 6. Open questions for the owner (answers chosen in section 8.3)
 
 1. **Where is the AppSmith MES application?** Repository URL or export (JSON) needed
    — it is not in `msf4-0/erpnext-v16-integrations-demo`.
@@ -161,6 +167,79 @@ record; a scan of a serial resolves to its Production Run → Work Order.
 
 ```bash
 cd repos/mes_oee
-python3 -m unittest discover -s tests -v      # 35 tests, hand-calculated expectations
+python3 -m unittest discover -s tests -v      # engine (35) + ERPNext adapter + API with frappe mocked
 python3 -m mes_oee.engine.demo                 # all 5 scenarios x 3 machines, all 3 products
+cd ../.. && node appsmith/tools/check_pages.js appsmith/app/MES_TEST.json /tmp/shots
 ```
+
+## 8. Frappe app and dashboard integration (built 2026-12-01)
+
+### 8.1 What exists
+
+| Piece | Where |
+| --- | --- |
+| Frappe app scaffolding (`hooks.py`, `modules.txt`, `pyproject.toml`, `.frappe-app`) | `repos/mes_oee/` |
+| Doctypes **OEE Settings** (single), **OEE Cycle Standard**, **OEE Downtime Rule** | `mes_oee/mes_oee/doctype/` |
+| ERPNext → engine adapter, framework-free | `mes_oee/plant.py` |
+| Whitelisted `mes_oee.api.get_oee`, `mes_oee.api.get_workstation_oee` | `mes_oee/api.py` |
+| API Server Script `mes_oee_dashboard` (bridge for AppSmith), created on install/migrate | `mes_oee/server_scripts/`, `mes_oee/install.py` |
+| Plant Dashboard widget source + export writer | `appsmith/tools/plant_dashboard.js`, `update_plant_dashboard.py` |
+
+Not built from section 5: `OEE Machine`, `OEE Shift`, `Production Run`, `Machine Event`,
+`OEE Summary`, and the `sim_command` / `record_event` / `get_consistency` /
+`machine_status` endpoints. The ERPNext records below were enough for the dashboard.
+
+### 8.2 How ERPNext data feeds the engine
+
+| Engine input | ERPNext source |
+| --- | --- |
+| Machine | Workstation |
+| Shift window and planned breaks | Workstation **Working Hours** rows for the day: window = first start to last end, gaps = planned breaks. No rows → OEE Settings default shift, or the workstation is skipped. Holiday List days are skipped unless work was logged (then flagged `WORK_ON_HOLIDAY`). |
+| Running | Union of **Job Card Time Log** intervals (draft and submitted Job Cards). Overlapping logs count once (`PARALLEL_JOB_CARDS`). An open log runs until now (`OPEN_TIME_LOG`). |
+| Not running | Any other time inside the window: an unplanned loss reported as "No job card running". It has the lowest precedence, so a Downtime Entry over the same time wins. |
+| Good units | Time log `completed_qty`, spread evenly over the log, so a log that crosses the window edge is split pro rata. Fractional quantities are rounded and flagged. |
+| Rejected units | Job Card `process_loss_qty`, placed at the end of the Job Card's last log |
+| Downtime | **Downtime Entry** (workstation, from/to time, stop reason) |
+| Planned vs unplanned | **OEE Downtime Rule** by stop reason (case-insensitive). No rule = loss. |
+| Ideal cycle time | **OEE Cycle Standard** (workstation + item, effective-dated). Fallback, on by default: Job Card `time_required × 60 / for_quantity` (BOM operation time), using the fastest across Job Cards. Every item reports its `standard_source`. |
+
+Multi-day windows run the engine for each workstation and day, then add up the
+seconds and units. Ratios are recomputed from those sums, never averaged. The plant
+figure is built the same way across workstations. Performance excludes workstations
+that ran without any ideal cycle time; they are listed in `performance_excluded` and
+flagged `PERFORMANCE_PARTIAL`, and are never treated as 100 %. Availability and
+Quality cover all workstations.
+
+### 8.3 Decisions on the open questions
+
+1. **AppSmith app:** found. It is the export in `appsmith/app/MES_TEST.json`.
+2. **Products:** no seed changes. The API reads whatever items the site's Job Cards use.
+3. **Machines:** any Workstation with working hours, time logs or downtime in the window.
+   No mapping table is needed. The `VM-*` demo names stay in the simulator only.
+4. **Which app:** a new app, `mes_oee` (this folder), so the engine and its doctypes ship together.
+5. **Route from AppSmith:** each page's `onCall` only allows `^/api/method/mes_[a-z_]+$`.
+   That allowlist is kept, and the app installs the Server Script `mes_oee_dashboard`, which
+   calls `frappe.call("mes_oee.api.get_oee", …)` (allowed in the Server Script sandbox,
+   and permission-checked as the caller). Widening the regex was the alternative; it was
+   rejected so the security check stays identical on all 9 pages.
+6. **Payload:** a second call from the dashboard rather than a merge into `mes_sf_dashboard`,
+   which is not in this repository. If the engine call fails, the cards show "–" and the
+   error. They never fall back to the old definitions.
+7. **Defects:** Quality uses Job Card `process_loss_qty`. Defect reports made through
+   `mes_sf_defect` (whose doctype is not in this repository) are still charted from
+   `mes_sf_dashboard` but are **not** in Quality unless they also book process loss.
+   **To confirm with the owner.**
+8. **Machine issues:** `mes_sf_machine_issue` records are not read; only Downtime Entry is.
+   **To confirm:** should machine issues also create or feed downtime?
+9. **Workstations with production capacity > 1:** running time is the union of logs while
+   units add up, so Performance can exceed 100 % (flagged, not capped). **To confirm**
+   whether the ideal cycle time should be divided by capacity.
+10. Filters by item / work order / shift on `get_oee` are deferred.
+
+### 8.4 Still to check on a real bench
+
+`bench install-app mes_oee` on v16; the Server Script is created (needs
+`server_script_enabled`); `frappe.call` from the Server Script returns the payload; the
+SQL column names (`production_item`, `process_loss_qty`, `time_required`,
+`Workstation Working Hour.enabled`, which is checked at runtime) match v16; figures for
+a real day agree with a hand check.
