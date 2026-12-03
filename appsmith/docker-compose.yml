@@ -5,8 +5,9 @@
 # Bind-mounting it to ./appsmith-data keeps the app's pages, queries and
 # datasources when the container or Docker stops, restarts or is recreated.
 #
-# Set APPSMITH_IMAGE to the image your existing container runs (see README.md):
-# a different tag would upgrade AppSmith and migrate the data in place.
+# The image is pinned. A different tag upgrades AppSmith and migrates the data
+# in place, so change it on purpose only (back up first, see README.md). An
+# APPSMITH_IMAGE line in appsmith/.env overrides the pin.
 #
 #   docker compose -p mes_appsmith up -d
 #
@@ -16,13 +17,23 @@ name: mes_appsmith
 
 services:
   appsmith:
-    image: ${APPSMITH_IMAGE:?Set APPSMITH_IMAGE to the image of your current AppSmith container, e.g. appsmith/appsmith-ce:v1.50}
+    image: ${APPSMITH_IMAGE:-appsmith/appsmith-ce:v2.7.2}
     container_name: mes-appsmith
     restart: unless-stopped
     ports:
       - "8081:80"
     volumes:
       - ./appsmith-data:/appsmith-stacks
+    # The ERPNext datasource calls http://host.docker.internal:8000. Docker
+    # Desktop's DNS also answers that name with an IPv6 ULA (fdc4:...::254),
+    # and AppSmith's restricted-host filter rejects a host when ANY of its
+    # addresses is blocked ("Host not allowed."). Pinning the name in
+    # /etc/hosts to the host's IPv4 address keeps the IPv6 answer out. Don't
+    # use `host-gateway`: Docker 29 expands it to both IPv4 and IPv6.
+    # 192.168.65.254 is Docker Desktop's host address; on other Docker setups
+    # set HOST_GATEWAY_IP in appsmith/.env.
+    extra_hosts:
+      - "host.docker.internal:${HOST_GATEWAY_IP:-192.168.65.254}"
     # Extra APPSMITH_* variables copied from `docker inspect` go in appsmith/.env
     # (git-ignored). Secrets never go in this file.
     env_file:

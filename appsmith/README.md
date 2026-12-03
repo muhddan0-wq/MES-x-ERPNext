@@ -1,5 +1,14 @@
 # AppSmith MES: data on the host
 
+> **Installing the MES on a new computer? Don't use this folder.** Run the start script in the
+> repository root (`start.ps1` on Windows, `start.sh` on macOS/Linux; see the root `README.md`).
+> It installs the MES Server Scripts and DocTypes on ERPNext, then imports this app into AppSmith
+> with the datasource filled in. Importing `app/MES_TEST.json` into AppSmith by hand skips the
+> ERPNext half, and every page then fails with
+> `Failed to get method for command mes_... with 'mes_...'`.
+>
+> This folder is the developer setup: AppSmith data kept on the host, and the page tests.
+
 The MES app (http://localhost:8081, application `6b052824bf901dfb3528487d`)
 keeps all its state in `/appsmith-stacks`. `docker-compose.yml` bind-mounts that
 path to `appsmith/appsmith-data/` in this repository, so the data survives
@@ -118,13 +127,17 @@ per page.
 **Datasources → ERPNext** in AppSmith and enter the real
 `token <key>:<secret>`. Never commit a re-export without removing it again.
 
-**Import:** AppSmith home → **Create new → Import** → choose `MES_TEST.json`. The
-datasource points at `http://host.docker.internal:8000` (ERPNext on the host).
+**Import by hand (developers only):** AppSmith home → **Create new → Import** →
+choose `MES_TEST.json`. The datasource points at `http://host.docker.internal:8000`
+(ERPNext on the host). This imports the AppSmith half only. The ERPNext site must
+already have the MES Server Scripts, or every call fails with
+`Failed to get method for command mes_...`. To put them on a site, run
+`docker compose run --rm setup` in the repository root, with a `.env` filled in.
 
-**Dependencies outside this repository:** each page is a custom widget that
-calls ERPNext as `POST /api/method/mes_*`. The page's `onCall` handler blocks
-any other path. Those methods are Frappe **API Server Scripts** stored in the
-ERPNext database, not in this repository or the export:
+**ERPNext half:** each page is a custom widget that calls ERPNext as
+`POST /api/method/mes_*`. The page's `onCall` handler blocks any other path.
+Those methods are Frappe **API Server Scripts**. Their source is in
+`box/erpnext/server_scripts/`, and `box/setup/mesbox.py` installs them:
 
 `mes_work_orders`, `mes_work_order_detail`, `mes_work_order_action`,
 `mes_create_plan`, `mes_schedule_board`, `mes_reschedule_job_card`,
@@ -142,7 +155,7 @@ two independent calls every 30 seconds:
 
 | Call | Supplies |
 | --- | --- |
-| `mes_sf_dashboard` (Server Script, not in this repo) | complete / plan / defects, units per hour, station tiles, event feed, defect-report charts |
+| `mes_sf_dashboard` (Server Script, `box/erpnext/server_scripts/`) | complete / plan / defects, units per hour, station tiles, event feed, defect-report charts |
 | `mes_oee_dashboard` → `mes_oee.api.get_oee` | the OEE card (plant figure, A × P × Q, per-station table, data-quality flags), the A / P / Q figures, the availability-by-station chart and the availability-loss pareto |
 
 If `mes_oee_dashboard` fails, the four figures show "–" with the error and the
@@ -199,10 +212,32 @@ with only the engine call failing (checks the rest of the page still renders).
 It doesn't test the ERPNext Server Scripts; the `mes_oee` API has its own unit
 tests in `repos/mes_oee/tests`.
 
+## "Host not allowed." on every ERPNext call
+
+AppSmith v2.7.2 has a restricted-host filter that rejects a datasource host if
+**any** address it resolves to is loopback, link-local or a cloud metadata
+address, including IPv4 embedded in IPv6. Docker Desktop answers
+`host.docker.internal` with both `192.168.65.254` and an IPv6 ULA
+(`fdc4:…::254`). The filter blocks the IPv6 one, so every `mes_*` call fails and
+the app shows the "shopfloor role" message even though the roles are fine.
+
+`docker-compose.yml` pins `host.docker.internal` to Docker Desktop's IPv4 host
+address, `192.168.65.254`, via `extra_hosts`. It doesn't use `host-gateway`,
+because Docker 29 expands that to both IPv4 and IPv6. Check it with:
+
+```bash
+docker exec mes-appsmith grep host.docker.internal /etc/hosts
+```
+
+Only one line, with an IPv4 address, should appear. On a Docker setup other than
+Docker Desktop, set `HOST_GATEWAY_IP=<IPv4 of the host as seen from containers>`
+in `appsmith/.env`.
+
 ## Notes
 
 - Windows with the WSL2 backend: if the embedded MongoDB is slow or fails to
   start on the bind mount, clone the repository inside the WSL filesystem
   (for example `\\wsl$\Ubuntu\home\<you>\`) rather than on `C:\`.
-- To upgrade AppSmith, take a backup, change `APPSMITH_IMAGE` in `.env`, then
-  run `docker compose -p mes_appsmith up -d`.
+- The image is pinned to `appsmith/appsmith-ce:v2.7.2` in `docker-compose.yml`.
+  To upgrade AppSmith, take a backup, change the tag there (or set
+  `APPSMITH_IMAGE` in `.env`), then run `docker compose -p mes_appsmith up -d`.

@@ -491,8 +491,12 @@ def ensure_server_scripts(erp, site, api_users):
                 erp.insert({"doctype": "Server Script", "name": name, "__newname": name, "script_type": "API",
                             "api_method": name, "allow_guest": 0, "disabled": 0, "script": body})
                 counts["added"] += 1
-            elif doc.get("script") != body or doc.get("disabled"):
-                erp.update("Server Script", name, {"script": body, "disabled": 0})
+            elif (doc.get("script") != body or doc.get("disabled") or doc.get("script_type") != "API"
+                  or doc.get("api_method") != name):
+                # A script of this name made by hand (another type, or another api_method) would leave
+                # /api/method/<name> unregistered, so those fields are set too, not only the body.
+                erp.update("Server Script", name, {"script_type": "API", "api_method": name, "allow_guest": 0,
+                                                   "script": body, "disabled": 0})
                 counts["updated"] += 1
             else:
                 counts["unchanged"] += 1
@@ -506,6 +510,22 @@ def ensure_server_scripts(erp, site, api_users):
                               "Script Manager role (and System Manager), or use the Administrator's key.")
             raise Blocked(f"Installing server script {name} failed: {msg}")
     log("ok    server scripts: " + ", ".join(f"{v} {k}" for k, v in counts.items()))
+    verify_server_scripts(erp)
+
+
+def verify_server_scripts(erp):
+    """Every mes_* file must be an enabled API Server Script whose api_method is its own name: that is what
+    ERPNext looks up for /api/method/mes_xxx. A miss is what AppSmith shows as
+    "Failed to get method for command mes_xxx", so stop here instead of handing over a broken app."""
+    wanted = sorted(p.stem for p in SCRIPTS_DIR.glob("mes_*.py"))
+    rows = erp.list("Server Script", filters=[["name", "like", "mes_%"]],
+                    fields=["name", "script_type", "api_method", "disabled"])
+    registered = {r["api_method"] for r in rows if r.get("script_type") == "API" and not r.get("disabled")}
+    missing = [n for n in wanted if n not in registered]
+    if missing:
+        raise Blocked("These MES API methods are not registered on ERPNext after installing: "
+                      + ", ".join(missing) + ". Check the Server Script list on the site, then run setup again.")
+    log(f"ok    all {len(wanted)} MES API methods are registered on ERPNext")
 
 
 def check_scripts_enabled(erp):

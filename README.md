@@ -281,6 +281,8 @@ After changing `.env`, run the start script again.
 | `AppSmith already has an admin` | `.env` has a different login from the one created on the first start. Put the original back, or run `docker compose down -v` to start fresh. |
 | Shopfloor says "not an active ERPNext user" or "no shopfloor role" | Sign in to the MES with an email that is an ERPNext user with a Manufacturing or Maintenance role. |
 | "Host not allowed." in the app | Run `docker compose exec appsmith grep host.docker.internal /etc/hosts`. It must show one IPv4 line. If not, fix `HOST_GATEWAY_IP` in `.env`. |
+| Every page says `Failed to get method for command mes_... with 'mes_...'`, or "The MES is not installed on this ERPNext site" | The MES Server Scripts are not on the ERPNext site the app calls. This happens when `appsmith/app/MES_TEST.json` is imported into AppSmith by hand. Run the start script instead: it installs the scripts, checks that every one is registered, and imports the app. If you set up AppSmith yourself, delete the hand-imported app first. If the ERPNext site was reset or replaced, run the start script again. |
+| Only the OEE card says `mes_oee_dashboard` is missing | Expected without the optional `mes_oee` app. See the OEE note under "Use the MES". |
 | Page looks blank for a moment | The first load after a start takes a few seconds. Refresh once. |
 
 To see the full setup log again:
@@ -308,6 +310,7 @@ Nothing has to be copied from another computer. The only download is the public 
 
 ### Other folders (not needed to run the MES)
 
-- `appsmith/`: the developer AppSmith setup, with data stored on the host, plus page tests.
+- `appsmith/`: the developer AppSmith setup, with data stored on the host, plus page tests. Don't
+  install from there: importing `MES_TEST.json` by hand leaves ERPNext without the MES scripts.
 - `repos/mes_oee/`: the OEE engine. The app doesn't use it yet.
 - `sim/`: a disposable ERPNext copy used for testing. It needs a locally built image.
