@@ -62,14 +62,58 @@ docker compose build setup
 if ($LASTEXITCODE -ne 0) { throw "Building the setup image failed" }
 docker compose up -d appsmith
 if ($LASTEXITCODE -ne 0) { throw "Starting AppSmith failed" }
+
+# Wait for the AppSmith container's own health check (docker-compose.yml) before running setup.
+function Wait-AppSmithHealthy([int]$Minutes = 10) {
+    $id = "$(docker compose ps -q appsmith)".Trim()
+    if (-not $id) { throw "The AppSmith container is not running. Check: docker compose logs appsmith" }
+    $deadline = (Get-Date).AddMinutes($Minutes)
+    $started = Get-Date
+    Write-Host -NoNewline "Waiting for AppSmith to report healthy (1 to 3 minutes on a first start) "
+    while ((Get-Date) -lt $deadline) {
+        $state = "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $id)".Trim()
+        if ($state -eq "healthy") {
+            Write-Host (" healthy after {0:N0}s" -f ((Get-Date) - $started).TotalSeconds)
+            return
+        }
+        if ($state -in @("unhealthy", "exited", "dead")) {
+            Write-Host " $state"
+            throw "AppSmith is $state. Check: docker compose logs appsmith"
+        }
+        Write-Host -NoNewline "."
+        Start-Sleep -Seconds 5
+    }
+    Write-Host ""
+    throw "AppSmith did not become healthy in $Minutes minutes. Check: docker compose logs appsmith"
+}
+Wait-AppSmithHealthy
+
 # The setup job runs on every start: it is idempotent and picks up a changed key or URL.
 docker compose up -d --force-recreate --no-deps setup | Out-Null
 docker compose logs -f setup
-$code = (docker compose ps -a setup --format "{{.ExitCode}}").Trim()
+$code = "$(docker compose ps -a setup --format '{{.ExitCode}}')".Trim()
 if ($code -ne "0") {
     Write-Host ""
     Write-Host "Setup did not finish (see the message above). Fix .env, then run .\start.ps1 again."
     exit 1
 }
+
+# Final check from this computer, the way the browser reaches it, and the link to the app.
+$base = "http://localhost:$port"
+$health = "not reachable"
+try {
+    $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$base/api/v1/health"
+    if ($r.StatusCode -eq 200) { $health = "healthy" }
+} catch { $health = "not reachable from this computer ($($_.Exception.Message))" }
+$open = docker compose logs --no-log-prefix setup | Select-String -Pattern '^\s*Open:\s+(\S+)' | Select-Object -Last 1
+$link = if ($open) { $open.Matches[0].Groups[1].Value } else { $base }
+$login = Get-EnvValue "MES_ADMIN_EMAIL"
+
 Write-Host ""
-Write-Host "MES in a box is running at http://localhost:$port"
+Write-Host ("=" * 72)
+if ($health -eq "healthy") { Write-Host "MES in a box is ready" -ForegroundColor Green }
+else { Write-Host "MES in a box is set up, but this computer can't reach AppSmith yet" -ForegroundColor Yellow }
+Write-Host "  AppSmith:  $health ($base)"
+Write-Host "  MES app:   $link" -ForegroundColor Cyan
+Write-Host "  Sign in:   $login (password from .env)"
+Write-Host ("=" * 72)

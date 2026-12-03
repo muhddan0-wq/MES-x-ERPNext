@@ -106,9 +106,10 @@ doesn't ask again.
 ## 4. Wait for setup
 
 The first start downloads AppSmith (about 2.5 GB) and starts it. That takes **5–10 minutes**,
-depending on your internet. Then the setup log appears:
+depending on your internet. The script waits for AppSmith's health check, then shows the setup log:
 
 ```
+Waiting for AppSmith to report healthy (1 to 3 minutes on a first start) ........ healthy after 113s
 == Connecting to ERPNext at http://host.docker.internal:8000
 ok    signed in as you@company.com; Frappe 16.x, ERPNext 16.x
 == Reading the plant from ERPNext
@@ -127,13 +128,18 @@ added app MES (9 pages)
 ok    published
 
 ========================================================================
-MES is ready.
-  Open:     http://localhost:8081/applications/<id>/pages/<id>
-  Sign in:  you@company.com (MES_ADMIN_PASSWORD from .env)
+MES in a box is ready
+  AppSmith:  healthy (http://localhost:8081)
+  MES app:   http://localhost:8081/applications/<id>/pages/<id>
+  Sign in:   you@company.com (password from .env)
 ========================================================================
 ```
 
-If it stops with `SETUP STOPPED: ...`, the message says what to fix. Fix it, then run the start
+Open the **MES app** link. Every later run of the start script checks AppSmith's health again and
+prints the same summary, so it's also the quickest way to find the link.
+
+If AppSmith doesn't report healthy within 10 minutes, the script stops and tells you to run
+`docker compose logs appsmith`. If it stops with `SETUP STOPPED: ...`, the message says what to fix. Fix it, then run the start
 script again. Running it again is always safe. See [Troubleshooting](#troubleshooting).
 
 ---
