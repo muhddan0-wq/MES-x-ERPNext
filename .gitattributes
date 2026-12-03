@@ -1,0 +1,6 @@
+sim/**/*.sh text eol=lf
+sim/**/*.py text eol=lf
+sim/**/Dockerfile text eol=lf
+box/** text eol=lf
+start.sh text eol=lf
+*.ps1 text eol=crlf

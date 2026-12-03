@@ -1,0 +1,7 @@
+# The setup image needs only the app export, the server scripts and the setup code.
+*
+!appsmith/app/MES_TEST.json
+!box/erpnext/server_scripts/
+!box/setup/mesbox.py
+!box/setup/mes_schema.py
+**/__pycache__

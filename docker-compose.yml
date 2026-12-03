@@ -1,0 +1,59 @@
+# MES in a box. One command on any machine with Docker:
+#
+#   copy .env.example to .env, fill in ERPNEXT_URL, ERPNEXT_API_KEY, ERPNEXT_API_SECRET and the admin login
+#   docker compose up -d --build
+#   docker compose logs -f setup        (prints the MES address when it is done)
+#
+# Or run start.ps1 (Windows) / start.sh (macOS, Linux), which ask for those values and do the rest.
+#
+# Nothing here needs an image that only exists on one computer: AppSmith is the public image pinned by
+# digest, and the setup job is built from this repository. The MES app itself comes from
+# appsmith/app/MES_TEST.json and its ERPNext server scripts from box/erpnext/server_scripts/.
+name: mesbox
+
+services:
+  appsmith:
+    # appsmith-ce v2.7.2, pinned by digest so every machine runs the same AppSmith build.
+    image: appsmith/appsmith-ce:v2.7.2@sha256:1f456089b75edec495c005f0e94858aa5c6d1408fcac5f7c1e2d85d69bd1592d
+    restart: unless-stopped
+    ports:
+      - "${MES_PORT:-8081}:80"
+    volumes:
+      - appsmith_stacks:/appsmith-stacks
+    environment:
+      APPSMITH_DISABLE_TELEMETRY: "true"
+    # ERPNext on this computer is reached as host.docker.internal. Pinned to an IPv4 address because
+    # AppSmith refuses a datasource host when any address it resolves to is blocked, and Docker Desktop
+    # also answers with an IPv6 one. start.ps1/start.sh set HOST_GATEWAY_IP for the Docker in use.
+    extra_hosts:
+      - "host.docker.internal:${HOST_GATEWAY_IP:-192.168.65.254}"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost/api/v1/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      start_period: 180s
+      retries: 20
+
+  setup:
+    build:
+      context: .
+      dockerfile: box/setup/Dockerfile
+    image: mesbox-setup:local
+    restart: "no"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APPSMITH_INTERNAL_URL: http://appsmith
+      APPSMITH_PUBLIC_URL: ${APPSMITH_PUBLIC_URL:-http://localhost:${MES_PORT:-8081}}
+    volumes:
+      - setup_state:/state
+    extra_hosts:
+      - "host.docker.internal:${HOST_GATEWAY_IP:-192.168.65.254}"
+    depends_on:
+      appsmith:
+        condition: service_healthy
+
+volumes:
+  appsmith_stacks:
+  setup_state:

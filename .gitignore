@@ -1,0 +1,5 @@
+.claude/settings.local.json
+# MES in a box: local settings hold the ERPNext API key and the AppSmith admin password.
+.env
+box/setup/.state/
+__pycache__/
