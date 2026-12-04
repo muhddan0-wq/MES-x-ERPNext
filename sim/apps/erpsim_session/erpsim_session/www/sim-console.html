@@ -89,7 +89,7 @@ const CSRF = document.querySelector('meta[name="csrf-token"]').content;
 const S = { env: null, sessions: [], options: null, current: null, mon: null, cursor: null, feed: [], tick: 0,
             busy: false, err: null, msg: null, lastOk: null, stale: false, selected: [], confirmReset: false, pending: false,
             oee: null, oeeRev: null, oeeErr: null, oeeAt: null, allowance: 30,
-            gen: null, genErr: null, presets: null, genPreset: null, genSeed: null };
+            gen: null, genErr: null, presets: null, genPreset: null, genSeed: null, speedPick: null };
 const SPEEDS = [1, 10, 60, 120, 600, 3600];
 const GROUPS = ["running", "idle", "down", "held"];
 const POLL_MS = 2000;
@@ -293,7 +293,7 @@ function sessionCard() {
 function controlsCard() {
   const s = S.mon && S.mon.session, st = s && s.status;
   const b = (a, label, ok, cls) => '<button data-act="' + a + '" class="' + (cls || "") + '"' + (s && ok && !S.busy ? "" : " disabled") + ">" + label + "</button>";
-  const speed = s ? s.time_speed : 60;
+  const speed = S.speedPick || (s ? s.time_speed : 60);     // the pick survives re-renders until it is applied
   return '<div class="card"><h2>Simulation</h2><div class="row">' +
     b("start", "Start", st === "IDLE", "pri") + b("pause", "Pause", st === "RUNNING") + b("resume", "Resume", st === "PAUSED") +
     b("stop", "Stop", st === "RUNNING" || st === "PAUSED") + "</div>" +
@@ -465,6 +465,8 @@ document.addEventListener("change", (e) => {
   }
 });
 document.addEventListener("focusout", () => setTimeout(() => { if (S.pending) render(); }, 0));
+// Remember the chosen speed: a re-render after the select loses focus used to reset it to the old speed before Set speed was clicked.
+document.addEventListener("change", (e) => { if (e.target && e.target.id === "speed") S.speedPick = Number(e.target.value); });
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]");
   if (!b || b.disabled) return;
@@ -483,7 +485,10 @@ document.addEventListener("click", (e) => {
   if (a === "pause") return act("Pause", () => api("pause", { session: sid }, "POST"));
   if (a === "resume") return act("Resume", () => api("resume", { session: sid }, "POST"));
   if (a === "stop") return act("Stop", () => api("stop", { session: sid, reason: "Stopped from the sim console" }, "POST"));
-  if (a === "speed") { const v = Number($("speed").value); return act("Speed " + v + "×", () => api("set_speed", { session: sid, time_speed: v }, "POST")); }
+  if (a === "speed") {
+    const v = S.speedPick || Number($("speed").value);
+    return act("Speed " + v + "×", () => api("set_speed", { session: sid, time_speed: v }, "POST").then(() => { S.speedPick = null; }));
+  }
   if (a === "reset") {
     if (!S.confirmReset) { S.confirmReset = true; render(true); return; }
     return act("Reset", () => api("reset", { session: sid, force: ["RUNNING", "PAUSED"].includes(s.status) ? 1 : 0 }, "POST"));

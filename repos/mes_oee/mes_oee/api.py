@@ -38,8 +38,22 @@ DEFINITIONS = {
 
 
 # --------------------------------------------------------------------------- arguments
+def _now() -> datetime:
+    """The clock the OEE window follows. On a site with erpsim_session (the simulator), that is the simulated
+    time of the sim's session, so the window follows the run. Everywhere else, and when the sim has not started,
+    it is the real clock."""
+    if "erpsim_session" in frappe.get_installed_apps():
+        try:
+            sim = frappe.get_attr("erpsim_session.clock.sim_now")()
+        except Exception:
+            sim = None
+        if sim:
+            return sim.replace(microsecond=0)
+    return now_datetime().replace(microsecond=0)
+
+
 def _window(from_date=None, to_date=None, days=None) -> tuple[date, date]:
-    today = getdate(now_datetime())
+    today = getdate(_now())
     if from_date or to_date:
         d0 = getdate(from_date or to_date)
         d1 = getdate(to_date or from_date)
@@ -140,7 +154,7 @@ def load_inputs(d0: date, d1: date, as_of: datetime, only: list[str] | None) -> 
 
 
 def _calculate(d0: date, d1: date, only: list[str] | None, include_days: bool) -> dict:
-    as_of = now_datetime().replace(microsecond=0)
+    as_of = _now()
     data = load_inputs(d0, d1, as_of, only)
     out = compute_oee(from_date=d0, to_date=d1, as_of=as_of, include_days=include_days, **data)
     out["engine_version"] = __version__
@@ -191,7 +205,7 @@ def get_oee_board(from_date=None, to_date=None, days=None, workstations=None, **
     _check_permissions()
     d0, d1 = _window(from_date, to_date, days)
     only = _names(workstations)
-    as_of = now_datetime().replace(microsecond=0)
+    as_of = _now()
     data = load_inputs(d0, d1, as_of, only)
     out = compute_board(from_date=d0, to_date=d1, as_of=as_of, jobs=_job_cards(data["logs"]), **data)
     out["engine_version"] = __version__
