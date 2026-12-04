@@ -223,17 +223,17 @@ function generatorCard() {
   // Phase 10: time-driven production. The plan and every step are made on the server (erpsim_session.generator);
   // the steps are applied by the runner service (Phase 12, Compose service "runner") or the host loop
   // `python sim/simsession.py generate-watch`, never by this page.
-  const s = S.mon && S.mon.session;
-  if (!s) return "";
-  const g = S.gen && S.gen.generator, pr = S.presets && S.presets.presets;
+  const s = S.mon && S.mon.session;          // no session: the card still shows the preset and seed, Start stays disabled
+  const g = s && S.gen && S.gen.generator, pr = S.presets && S.presets.presets;
   let h = '<div class="card" id="gen-card"><h2>Generator <span class="note">time-driven production</span></h2>';
   if (S.genErr) h += '<p class="bad">' + esc(S.genErr) + "</p>";
   if (!g) {
     const opts = Object.keys(pr || {}).map((k) => '<option value="' + esc(k) + '"' + (k === S.genPreset ? " selected" : "") + ">" + esc(k) + "</option>").join("");
-    const ok = ["RUNNING", "PAUSED"].includes(s.status) && !S.busy;
+    const ok = !!s && ["RUNNING", "PAUSED"].includes(s.status) && !S.busy;
+    const hint = s ? "" : '<p class="note">No session yet: create or select one first, then Start generator.</p>';
     h += '<div class="row"><select id="gen-preset">' + opts + '</select><label class="note">seed <input id="gen-seed" type="number" min="0" step="1" value="' +
       esc(S.genSeed) + '" style="width:64px"></label><button data-act="gen-start" class="pri"' + (ok ? "" : " disabled") + ">Start generator</button></div>" +
-      '<p class="note">' + esc(pr && pr[S.genPreset] ? pr[S.genPreset].description : "") + "</p>" +
+      '<p class="note">' + esc(pr && pr[S.genPreset] ? pr[S.genPreset].description : "") + "</p>" + hint +
       '<p class="note">Starts from untouched Work Orders with every machine IDLE. Steps are applied by the runner service (no terminal needed).</p>' + runnerLine();
     return h + "</div>";
   }
