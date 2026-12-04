@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<meta name="sim-user" content="{{ sim_user }}">
+<title>ERPsim console</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2433; --mute:#667085; --line:#e3e6ea; --pri:#2563eb;
+          --run:#16a34a; --idle:#94a3b8; --down:#dc2626; --held:#d97706; --off:#475569; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:16px; align-items:center; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .meta { color:var(--mute); }
+  header .live { margin-left:auto; }
+  .ok { color:var(--run); } .bad { color:var(--down); font-weight:600; } .warn { color:var(--held); font-weight:600; }
+  main { display:grid; grid-template-columns:340px 1fr; gap:12px; padding:12px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .card h2 { font-size:13px; margin:0 0 8px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; }
+  .kv span { color:var(--mute); }
+  button { font:inherit; padding:5px 10px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--pri); }
+  button.pri { background:var(--pri); color:#fff; border-color:var(--pri); }
+  button.danger { background:var(--down); color:#fff; border-color:var(--down); }
+  button:disabled { opacity:.45; cursor:default; }
+  select, input { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:6px; max-width:100%; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  .note { color:var(--mute); font-size:12px; }
+  .alert { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:8px 10px; border-radius:6px; margin:0 12px; }
+  .msg { background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; padding:8px 10px; border-radius:6px; margin:0 12px; }
+  .stale main .mon { opacity:.45; }
+  .machines { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px; }
+  .m { border:1px solid var(--line); border-left:6px solid var(--idle); border-radius:6px; padding:8px; }
+  .m.RUNNING { border-left-color:var(--run); } .m.DOWN, .m.REPAIRING { border-left-color:var(--down); }
+  .m.SETUP, .m.STARVED, .m.BLOCKED, .m.QUALITY_HOLD { border-left-color:var(--held); } .m.OFFLINE { border-left-color:var(--off); }
+  .m .st { font-weight:700; font-size:14px; }
+  .m small { color:var(--mute); display:block; }
+  .bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:#eef0f3; margin:6px 0 2px; }
+  .bar i { display:block; height:100%; }
+  .g-running { background:var(--run); } .g-idle { background:var(--idle); } .g-down { background:var(--down); } .g-held { background:var(--held); }
+  .legend { display:flex; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--mute); }
+  .legend b { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:3px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:600; font-size:12px; }
+  .prog { width:100px; height:8px; background:#eef0f3; border-radius:4px; overflow:hidden; display:inline-block; vertical-align:middle; }
+  .prog i { display:block; height:100%; background:var(--pri); }
+  .feed { max-height:320px; overflow:auto; font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+  .feed div { padding:2px 0; border-bottom:1px dashed var(--line); }
+  .k-machine { color:var(--pri); } .k-workflow { color:var(--run); }
+  .tag { display:inline-block; padding:0 6px; border-radius:10px; background:#eef0f3; font-size:11px; }
+  .tag.ok { background:#dcfce7; } .tag.bad { background:#fee2e2; }
+  .wos label { display:block; padding:2px 0; }
+  .oee-tiles { display:grid; grid-template-columns:repeat(4, minmax(90px, 1fr)); gap:8px; margin-bottom:8px; }
+  .oee-tiles div { border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  .oee-tiles b { display:block; font-size:20px; }
+  .oee-tiles small { color:var(--mute); }
+  .below { color:var(--down); } .above { color:var(--run); } .over { color:#c2410c; }
+  .pareto td.barcell { width:40%; }
+  .pbar { height:10px; background:var(--held); border-radius:3px; }
+  .pbar.k-availability { background:var(--down); } .pbar.k-performance { background:var(--pri); } .pbar.k-quality { background:#9333ea; }
+  ol.sug { margin:0; padding-left:18px; } ol.sug li { margin:4px 0; }
+  ol.sug .act { color:var(--mute); }
+</style>
+</head>
+<body>
+<header>
+  <h1>ERPsim console</h1>
+  <span class="meta" id="h-site">sim.localhost</span>
+  <span class="meta">Environment: <b id="h-env">–</b></span>
+  <span class="meta">Signed in as {{ sim_user }}</span>
+  <span class="live meta" id="h-live">connecting…</span>
+</header>
+<div id="notice"></div>
+<main>
+  <div id="left"></div>
+  <div id="right" class="mon"></div>
+</main>
+<script>
+{% raw %}
+"use strict";
+// Every number on this page comes from erpsim_session.api.* on this sim site. The page computes nothing about the
+// simulation itself; when a read fails the monitor is greyed out and marked stale instead of showing old data.
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+const S = { env: null, sessions: [], options: null, current: null, mon: null, cursor: null, feed: [], tick: 0,
+            busy: false, err: null, msg: null, lastOk: null, stale: false, selected: [], confirmReset: false, pending: false,
+            oee: null, oeeRev: null, oeeErr: null, oeeAt: null, allowance: 30,
+            gen: null, genErr: null, presets: null, genPreset: "good_day", genSeed: 1 };
+const SPEEDS = [1, 10, 60, 120, 600, 3600];
+const GROUPS = ["running", "idle", "down", "held"];
+const POLL_MS = 2000;
+
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (v, dp) => Number(v || 0).toLocaleString("en-GB", { maximumFractionDigits: dp == null ? 0 : dp });
+const hms = (s) => { s = Math.max(0, Math.round(Number(s) || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + "h " : "") + (m || h ? m + "m " : "") + x + "s"; };
+const ts = (v) => (v ? String(v).slice(0, 19).replace("T", " ") : "–");
+const $ = (id) => document.getElementById(id);
+
+async function api(method, args, verb) {
+  verb = verb || "GET";
+  let url = "/api/method/erpsim_session.api." + method, body = null;
+  const clean = {};
+  Object.keys(args || {}).forEach((k) => { if (args[k] !== undefined && args[k] !== null && args[k] !== "") clean[k] = args[k]; });
+  if (verb === "GET") {
+    const q = new URLSearchParams();
+    Object.keys(clean).forEach((k) => q.set(k, typeof clean[k] === "object" ? JSON.stringify(clean[k]) : clean[k]));
+    if ([...q].length) url += "?" + q.toString();
+  } else body = JSON.stringify(clean);
+  const r = await fetch(url, { method: verb, body, credentials: "same-origin",
+    headers: { "Accept": "application/json", "Content-Type": "application/json", "X-Frappe-CSRF-Token": CSRF } });
+  const text = await r.text();
+  let j = {};
+  try { j = JSON.parse(text); } catch (e) { throw new Error("HTTP " + r.status + ": " + text.slice(0, 200)); }
+  if (!r.ok) {
+    let m = [];
+    try { m = JSON.parse(j._server_messages || "[]").map((x) => { try { return JSON.parse(x).message; } catch (e) { return x; } }); } catch (e) {}
+    const msg = (m.join(" | ") || j.exception || ("HTTP " + r.status)).replace(/<[^>]+>/g, "");
+    const err = new Error(msg); err.excType = j.exc_type; err.status = r.status; throw err;
+  }
+  return j.message;
+}
+
+// ---------------------------------------------------------------- loading
+async function loadSessions() {
+  const list = await api("list_sessions", { limit: 20 });
+  S.sessions = list.sessions || [];
+}
+
+async function loadMonitor() {
+  const m = await api("monitor", { session: S.current || undefined });
+  S.env = m.environment;
+  if (!m.session) { S.mon = null; S.current = null; return; }
+  if (S.current !== m.session.simulation_id) { S.current = m.session.simulation_id; S.feed = []; S.cursor = null; }
+  S.mon = m;
+}
+
+async function loadOee() {
+  // OEE from the unchanged mes_oee engine (erpsim_session.api.oee). A failed OEE read does not grey the monitor:
+  // the reason is shown in the OEE card (for example a session that has not started has no simulated time).
+  const rev = S.mon.revision;
+  try {
+    S.oee = await api("oee", { session: S.mon.session.simulation_id, setup_allowance_minutes: S.allowance });
+    S.oeeErr = null; S.oeeAt = new Date();
+  } catch (e) { S.oee = null; S.oeeErr = e.message; }
+  S.oeeRev = rev;
+}
+
+async function loadFeed() {
+  if (!S.current) return 0;
+  if (!S.cursor) {                                 // first read of this session: page through to the newest events
+    let cur = { machine: 0, workflow: 0 }, all = [];
+    for (;;) {
+      const f = await api("events", { session: S.current, machine_after_seq: cur.machine, workflow_after_seq: cur.workflow, limit: 1000 });
+      all = all.concat(f.events); cur = f.cursor;
+      if (f.count < 1000) break;
+    }
+    S.feed = all.slice(-300); S.cursor = cur;
+    return all.length;
+  }
+  const f = await api("events", { session: S.current, machine_after_seq: S.cursor.machine, workflow_after_seq: S.cursor.workflow, limit: 1000 });
+  if (f.count) { S.feed = S.feed.concat(f.events).slice(-300); }
+  S.cursor = f.cursor;
+  return f.count;
+}
+
+async function poll(force) {
+  if (S.busy && !force) return;
+  S.tick += 1;
+  try {
+    if (force || !S.mon || S.tick % 5 === 1) await loadSessions();
+    if (!S.current && !S.mon) {
+      S.current = (S.sessions.find((s) => ["RUNNING", "PAUSED", "STARTING", "STOPPING", "RESETTING"].includes(s.status)) || S.sessions[0] || {}).name || null;
+    }
+    let fresh = 0;
+    if (S.current) fresh = await loadFeed();
+    // Re-read the monitor when an event arrived (revision moved), every 3rd poll while the clock runs, or on demand.
+    const running = S.mon && S.mon.session && S.mon.session.clock_running;
+    if (force || fresh || !S.mon || (running && S.tick % 3 === 0) || S.tick % 10 === 0) await loadMonitor();
+    // OEE (Phase 9): re-read when an event arrived, every 15th poll while the clock runs, or on demand.
+    if (S.mon && S.mon.session && (force || S.oeeRev !== S.mon.revision || (running && S.tick % 15 === 0))) await loadOee();
+    if (!S.mon) { S.oee = null; S.oeeRev = null; S.gen = null; }
+    // Generator (Phase 10): its status every poll while it runs, otherwise now and then
+    if (S.mon && S.mon.session && (force || fresh || !S.gen || (S.gen.generator && S.gen.generator.status === "running") || S.tick % 5 === 0)) {
+      try { S.gen = await api("generator_status", { session: S.mon.session.simulation_id }); S.genErr = null; } catch (e) { S.gen = null; S.genErr = e.message; }
+    }
+    if (!S.presets) S.presets = await api("generator_presets", {});
+    if (!S.options) S.options = await api("options", {});
+    S.lastOk = new Date(); S.stale = false;
+    if (S.err && S.err.startsWith("Read failed")) S.err = null;
+  } catch (e) {
+    if (e.status === 404 || /not found/i.test(e.message)) {     // the session was wiped by a reset
+      S.current = null; S.mon = null; S.feed = []; S.cursor = null;
+    } else { S.stale = true; S.err = "Read failed: " + e.message; }
+  }
+  render();
+}
+
+async function act(label, fn) {
+  if (S.busy) return;
+  S.busy = true; S.msg = label + "…"; S.err = null; render(true);
+  try {
+    const r = await fn();
+    if (r && r.simulation_id && !S.current) S.current = r.simulation_id;
+    if (r && r.simulation_id && label === "Create session") { S.current = r.simulation_id; S.feed = []; S.cursor = null; }
+    S.msg = label + ": done" + (r && r.duplicate ? " (duplicate, nothing changed)" : "");
+  } catch (e) {
+    S.msg = null; S.err = label + " refused: " + e.message;
+  } finally { S.busy = false; S.confirmReset = false; }
+  await poll(true);
+}
+
+// ---------------------------------------------------------------- rendering
+function generatorCard() {
+  // Phase 10: time-driven production. The plan and every step are made on the server (erpsim_session.generator);
+  // the steps are applied by the runner service (Phase 12, Compose service "runner") or the host loop
+  // `python sim/simsession.py generate-watch`, never by this page.
+  const s = S.mon && S.mon.session;
+  if (!s) return "";
+  const g = S.gen && S.gen.generator, pr = S.presets && S.presets.presets;
+  let h = '<div class="card" id="gen-card"><h2>Generator <span class="note">time-driven production</span></h2>';
+  if (S.genErr) h += '<p class="bad">' + esc(S.genErr) + "</p>";
+  if (!g) {
+    const opts = Object.keys(pr || {}).map((k) => '<option value="' + esc(k) + '"' + (k === S.genPreset ? " selected" : "") + ">" + esc(k) + "</option>").join("");
+    const ok = ["RUNNING", "PAUSED"].includes(s.status) && !S.busy;
+    h += '<div class="row"><select id="gen-preset">' + opts + '</select><label class="note">seed <input id="gen-seed" type="number" min="0" step="1" value="' +
+      esc(S.genSeed) + '" style="width:64px"></label><button data-act="gen-start" class="pri"' + (ok ? "" : " disabled") + ">Start generator</button></div>" +
+      '<p class="note">' + esc(pr && pr[S.genPreset] ? pr[S.genPreset].description : "") + "</p>" +
+      '<p class="note">Starts from untouched Work Orders with every machine IDLE. Steps are applied by the runner service (no terminal needed).</p>' + runnerLine();
+    return h + "</div>";
+  }
+  const p = g.progress || {}, sm = g.summary || {}, age = g.last_tick_age_s;
+  h += '<div class="kv"><span>Preset · seed</span><b>' + esc(g.preset) + " · " + esc(g.seed) + "</b>" +
+    "<span>Status</span><b data-gen-status>" + esc(String(g.status || "").toUpperCase()) + "</b>" +
+    "<span>Steps</span><b>" + num(p.applied) + " / " + num(p.total) + "</b>" +
+    "<span>Next</span><b>" + (p.next ? hms(p.next.at) + " · " + esc(p.next.label) : "nothing left") + "</b>" +
+    "<span>Plan</span><b>" + hms(g.start) + " → " + hms(g.end) + " · " + num(sm.units) + " units, " + num(sm.rejected) + " rejected</b>" +
+    "<span>Planned stops</span><b>" + ["setups", "minor_breakdown", "major_breakdown", "operator_delay", "material_shortage", "quality_hold"]
+      .map((k) => esc(k.replace("_", " ")) + " " + num(sm[k])).join(" · ") + "</b></div>";
+  if (g.epoch) h += '<div class="kv"><span>Re-planned</span><b data-gen-epoch>' + num(g.replans) + " time(s) after " + num(g.absorbed_count) + " manual event(s)</b></div>";
+  if (g.waiting && g.waiting.length)
+    h += '<p class="warn" data-gen-waiting>Waiting for a person: ' + g.waiting.map((w) => esc(w.work_order + " op" + w.idx + ": " + w.reason)).join("; ") + "</p>";
+  if (g.absorbed && g.absorbed.length)
+    h += '<details><summary class="note">Absorbed manual events (latest ' + g.absorbed.length + ")</summary><ul class=\"note\">" +
+      g.absorbed.slice().reverse().map((a) => "<li>" + hms(a.sim_seconds) + " · " + esc(a.what) + " · " + esc(a.source) + " · " + esc(a.by_user) + " · re-plan " + num(a.epoch) + "</li>").join("") + "</ul></details>";
+  if (g.status === "running" && (age == null || age > 15))
+    h += '<p class="bad">No tick ' + (age == null ? "yet" : "for " + hms(age)) + ": start the runner (<code>python sim/erpsim.py runner-up</code>) or <code>python sim/simsession.py generate-watch</code> on the host.</p>";
+  h += runnerLine();
+  if (g.last_error) h += '<p class="bad">' + esc(g.last_error) + "</p>";
+  if (g.status === "running") h += '<div class="row"><button data-act="gen-stop"' + (S.busy ? " disabled" : "") + ">Stop generator</button></div>";
+  return h + "</div>";
+}
+
+function runnerLine() {
+  // Phase 12: the runner service's heartbeat (erpsim_session.runner writes it every ~2 s).
+  const r = S.gen && S.gen.runner;
+  if (!r) return '<p class="note" data-runner>Runner: no heartbeat (start it with <code>python sim/erpsim.py runner-up</code>).</p>';
+  const ok = r.age_s != null && r.age_s < 15 && !r.failures;
+  // Phase 13: failed ticks (e.g. the sim DB was down) since the runner process started, and the last error
+  const lf = r.last_failure;
+  const fails = r.failures_total ? ", " + num(r.failures_total) + " failed tick" + (r.failures_total === 1 ? "" : "s")
+    + (r.failures ? " (" + num(r.failures) + " in a row now)" : "") + (lf ? ", last at " + esc(lf.at_utc) + " UTC: " + esc(lf.error) : "") : "";
+  return '<p class="' + (ok ? "note" : "bad") + '" data-runner>Runner: ' + (r.failures ? "failing" : ok ? "alive" : "silent") + ", last good beat " + hms(r.age_s || 0) + " ago, " + num(r.ticks) + " ticks since " + esc(r.started || "") + fails + "</p>";
+}
+
+function sessionCard() {
+  const s = S.mon && S.mon.session;
+  const opts = S.sessions.map((x) => '<option value="' + esc(x.name) + '"' + (x.name === S.current ? " selected" : "") + ">" +
+    esc(x.name) + " · " + esc(x.status) + (x.title ? " · " + esc(x.title) : "") + "</option>").join("");
+  let h = '<div class="card"><h2>Session</h2><div class="row"><select id="pick" style="width:100%">' +
+    (opts || "<option>No sessions</option>") + "</select></div>";
+  if (s) {
+    h += '<div class="kv"><span>Status</span><b>' + esc(s.status) + (s.holds_environment_lock ? " (active)" : "") + "</b>" +
+      "<span>Simulation time</span><b>" + esc(ts(S.mon.simulation_time)) + "</b>" +
+      "<span>Elapsed (simulated)</span><b>" + hms(S.mon.sim_elapsed_seconds) + "</b>" +
+      "<span>Speed</span><b>" + num(s.time_speed) + "×</b>" +
+      "<span>Events (revision)</span><b>" + num(S.mon.revision) + "</b>" +
+      "<span>Work Orders</span><b>" + esc((s.work_orders || []).join(", ")) + "</b></div>";
+    if (s.status === "RESETTING") h += '<p class="note">Reset requested. It is carried out on the host by <code>python sim/simsession.py reset-watch</code>.</p>';
+    if (s.last_error) h += '<p class="bad">' + esc(s.last_error) + "</p>";
+  }
+  return h + "</div>";
+}
+
+function controlsCard() {
+  const s = S.mon && S.mon.session, st = s && s.status;
+  const b = (a, label, ok, cls) => '<button data-act="' + a + '" class="' + (cls || "") + '"' + (s && ok && !S.busy ? "" : " disabled") + ">" + label + "</button>";
+  const speed = s ? s.time_speed : 60;
+  return '<div class="card"><h2>Simulation</h2><div class="row">' +
+    b("start", "Start", st === "IDLE", "pri") + b("pause", "Pause", st === "RUNNING") + b("resume", "Resume", st === "PAUSED") +
+    b("stop", "Stop", st === "RUNNING" || st === "PAUSED") + "</div>" +
+    '<div class="row"><select id="speed">' + SPEEDS.map((v) => '<option value="' + v + '"' + (v === speed ? " selected" : "") + ">" + v + "×</option>").join("") + "</select>" +
+    b("speed", "Set speed", ["IDLE", "RUNNING", "PAUSED"].includes(st)) + "</div>" +
+    '<div class="row">' + b("reset", S.confirmReset ? "Confirm: wipe the sim back to baseline" : "Reset sim",
+      ["IDLE", "COMPLETED", "ERROR", "RUNNING", "PAUSED"].includes(st), S.confirmReset ? "danger" : "") + "</div></div>";
+}
+
+function newCard() {
+  const wos = ((S.options && S.options.work_orders) || []).filter((w) => w.simulatable);
+  const rows = wos.map((w) => '<label><input type="checkbox" data-wo="' + esc(w.name) + '"' + (S.selected.includes(w.name) ? " checked" : "") +
+    "> " + esc(w.name) + " · " + esc(w.production_item) + " · qty " + num(w.qty) + "</label>").join("");
+  return '<div class="card"><h2>New session</h2><div class="row"><input id="title" placeholder="Title" value="OEE test run"></div>' +
+    '<div class="row"><select id="newspeed">' + SPEEDS.map((v) => '<option value="' + v + '"' + (v === 60 ? " selected" : "") + ">" + v + "×</option>").join("") + "</select>" +
+    '<button data-act="create" class="pri"' + (S.busy ? " disabled" : "") + ">Create</button></div>" +
+    '<div class="wos" style="max-height:180px;overflow:auto">' + (rows || '<span class="note">No simulatable Work Order.</span>') + "</div></div>";
+}
+
+function productionCard() {
+  const m = S.mon;
+  if (!m || !m.work_orders || !m.work_orders.length) return "";
+  const running = m.session.status === "RUNNING";
+  const rows = m.work_orders.map((w) => {
+    const n = w.next || null;
+    const label = !n ? "complete" : n.step === "blocked" ? "blocked: " + (n.reason || "") : n.step + (n.operation ? " op " + n.operation : "") + (n.qty ? " qty " + num(n.qty, 2) : "");
+    const recheck = n && n.step === "blocked" && /material/i.test(n.reason || "");
+    const ok = running && n && (n.step !== "blocked" || recheck) && !S.busy;
+    return '<div style="border-top:1px solid var(--line);padding:6px 0"><b>' + esc(w.work_order) + "</b> " + esc(w.stage) +
+      '<div class="note">Next: ' + esc(label) + "</div>" +
+      '<div class="row"><button data-act="next" data-wo="' + esc(w.work_order) + '"' + (ok ? "" : " disabled") + ">" + (recheck ? "Check materials again" : "Next step") + "</button>" +
+      (n && n.step === "produce" ? '<label class="note">rejects <input type="number" min="0" step="1" value="0" style="width:56px" id="rej-' + esc(w.work_order) + '"></label>' : "") +
+      '<button data-act="run" data-wo="' + esc(w.work_order) + '"' + (ok && !recheck ? "" : " disabled") + ">Run to end</button></div></div>";
+  }).join("");
+  return '<div class="card"><h2>Production</h2>' + rows + '<p class="note">Each button is one workflow call through ERPNext\'s own documents. Only while RUNNING. A produce faster than the running time allows is refused; Run to end skips that check, so its Performance reads over 100 %.</p></div>';
+}
+
+function machinesCard() {
+  const m = S.mon;
+  if (!m) return '<div class="card"><h2>Machines</h2><p class="note">No session selected. Create one on the left.</p></div>';
+  const legend = '<div class="legend">' + GROUPS.map((g) => '<span><b class="g-' + g + '"></b>' + g + "</span>").join("") + "</div>";
+  const tiles = m.machines.map((x) => {
+    const tot = x.time_total || 0;
+    const bar = GROUPS.map((g) => tot ? '<i class="g-' + g + '" style="width:' + (100 * x.time_groups[g] / tot).toFixed(2) + '%" title="' + g + " " + hms(x.time_groups[g]) + '"></i>' : "").join("");
+    const opts = Object.keys(x.allowed_next || {}).map((to) => x.allowed_next[to].map((c) =>
+      '<option value="' + esc(to + "|" + c) + '">' + esc(to) + " · " + esc(c) + "</option>").join("")).join("");
+    const job = x.job ? "<small>Job: " + esc(x.job.work_order) + " op " + esc(x.job.operation_idx) + " (" + esc(x.job.operation) + ") " + esc(x.job.status) + "</small>" : "<small>No job</small>";
+    const bd = x.breakdown ? "<small class=\"bad\">Breakdown " + esc(x.breakdown.phase) + ": waiting " + hms(x.breakdown.waiting) + ", repairing " + hms(x.breakdown.repairing) + "</small>" : "";
+    return '<div class="m ' + esc(x.machine_state) + '" data-ws="' + esc(x.workstation) + '"><b>' + esc(x.workstation) + '</b> <span class="st" data-state>' + esc(x.machine_state) + "</span>" +
+      "<small>" + esc(x.cause_label || x.cause || "") + " · " + hms(x.seconds_in_state) + " in state</small>" + job + bd +
+      '<div class="bar">' + bar + "</div><small>run " + hms(x.time_groups.running) + " · idle " + hms(x.time_groups.idle) + " · down " + hms(x.time_groups.down) + " · held " + hms(x.time_groups.held) + "</small>" +
+      '<div class="row"><select data-move="' + esc(x.workstation) + '"' + (m.accepting_events ? "" : " disabled") + '><option value="">Change state…</option>' + opts + "</select>" +
+      '<button data-act="move" data-ws="' + esc(x.workstation) + '"' + (m.accepting_events && !S.busy ? "" : " disabled") + ">Apply</button></div></div>";
+  }).join("");
+  const sum = Object.keys(m.machine_summary || {}).map((k) => k + " " + m.machine_summary[k]).join(" · ");
+  return '<div class="card"><h2>Machines <span class="note">' + esc(sum) + "</span></h2>" + legend + '<div class="machines" style="margin-top:8px">' + tiles + "</div>" +
+    (m.accepting_events ? "" : '<p class="note">State changes are accepted only while the session is RUNNING.</p>') + "</div>";
+}
+
+function workOrdersCard() {
+  const m = S.mon;
+  if (!m || !m.work_orders) return "";
+  const rows = m.work_orders.map((w) => {
+    const erp = (w.erpnext && w.erpnext.work_order) || {};
+    const ops = (w.operations || []).map((o) => esc(o.idx) + ". " + esc(o.operation) + " <span class=\"tag\">" + esc(o.status) + "</span> " +
+      num(o.good, 2) + " good / " + num(o.rejected, 2) + " rej of " + num(o.input_qty, 2) + (o.workstation ? " @ " + esc(o.workstation) : "")).join("<br>");
+    const mat = w.materials || {};
+    const short = (mat.shortages || []).map((r) => esc(r.item_code) + " short " + num(r.shortage, 3) + " (has " + num(r.available, 3) + " of " + num(r.needed, 3) + ")").join("<br>");
+    const matTxt = mat.transferred ? '<span class="tag ok">transferred</span>' : short ? '<span class="bad">' + short + "</span>" : '<span class="tag ok">available</span>';
+    const match = w.quantities_match ? '<span class="tag ok">matches ERPNext</span>' : '<span class="tag bad" title="' + esc((w.mismatches || []).join("; ")) + '">differs from ERPNext</span>';
+    return "<tr><td><b>" + esc(w.work_order) + "</b><br><span class=\"note\">" + esc(w.production_item || "") + "</span></td>" +
+      "<td>" + esc(w.stage) + "<br><span class=\"note\">ERPNext: " + esc(erp.status || "–") + "</span></td>" +
+      '<td><span class="prog"><i style="width:' + (w.progress_pct || 0) + '%"></i></span> ' + num(w.progress_pct, 1) + "%</td>" +
+      "<td>" + num(w.good_out, 2) + " good<br>" + num(w.rejected_total, 2) + " rejected</td>" +
+      "<td>" + num(w.manufactured ? w.fg_qty : 0, 2) + " / " + num(w.qty || erp.qty, 2) + "<br><span class=\"note\">ERPNext produced " + num(erp.produced_qty, 2) + "</span></td>" +
+      "<td>" + match + "</td><td>" + matTxt + "</td><td>" + ops + "</td></tr>";
+  }).join("");
+  const t = m.totals || {};
+  return '<div class="card"><h2>Work Orders <span class="note">good ' + num(t.good, 2) + " · rejected " + num(t.rejected, 2) + " · finished goods " + num(t.fg_qty, 2) + " of " + num(t.planned, 2) + "</span></h2>" +
+    "<table><thead><tr><th>Work Order</th><th>Stage</th><th>Progress</th><th>Last op output</th><th>Finished / planned</th><th>Check</th><th>Materials</th><th>Operations</th></tr></thead><tbody>" + rows + "</tbody></table></div>";
+}
+
+function breakdownsCard() {
+  const m = S.mon;
+  if (!m || !m.breakdowns || !m.breakdowns.length) return "";
+  const rows = m.breakdowns.slice().reverse().map((e) => "<tr><td>" + esc(e.workstation) + "</td><td>" + esc(e.cause_label || e.cause) + "</td><td>" +
+    (e.phase === "CLOSED" ? '<span class="tag ok">CLOSED</span>' : '<span class="tag bad">' + esc(e.phase) + "</span>") + "</td><td>" + hms(e.waiting) + "</td><td>" + hms(e.repairing) +
+    "</td><td>" + hms(e.total) + "</td><td>" + esc(e.mes_machine_issue || "") + (e.downtime_entry ? "<br>" + esc(e.downtime_entry) : "") + "</td></tr>").join("");
+  return '<div class="card"><h2>Breakdowns and repairs</h2><table><thead><tr><th>Machine</th><th>Cause</th><th>Phase</th><th>Waiting</th><th>Repairing</th><th>Total</th><th>MES issue / Downtime Entry</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+}
+
+const pct = (v) => (v == null ? "–" : (100 * v).toFixed(1) + "%");
+// over 100 % is not a good result: the engine does not cap Performance, so it means the ideal cycle time or the unit
+// count is wrong (the PERFORMANCE_ABOVE_100 issue); show it amber, never green
+const vsTarget = (v, t) => (v == null || t == null ? "" : v > 1.0000001 ? "over" : v >= t ? "above" : "below");
+
+function oeeCard() {
+  if (!S.mon || !S.mon.session) return "";
+  const head = '<h2>OEE <span class="note">mes_oee engine · setup allowance ' +
+    '<input id="allow" type="number" min="0" step="5" value="' + esc(S.allowance) + '" style="width:56px"> min ' +
+    '<button data-act="oee">Recalculate</button>' + (S.oeeAt ? " · " + esc(S.oeeAt.toLocaleTimeString()) : "") + "</span></h2>";
+  if (S.oeeErr) return '<div class="card" id="oee-card">' + head + '<p class="note">' + esc(S.oeeErr) + "</p></div>";
+  const o = S.oee;
+  if (!o) return '<div class="card" id="oee-card">' + head + '<p class="note">Calculating…</p></div>';
+  const p = o.plant, t = o.targets || {};
+  const tile = (k, label) => '<div data-kpi="' + k + '"><small>' + label + '</small><b class="' + vsTarget(p[k], t[k]) + '">' + pct(p[k]) +
+    "</b><small>target " + pct(t[k]) + (p[k] > 1.0000001 ? " · over 100 %, not capped: check the ideal cycle time" : "") + "</small></div>";
+  const tiles = '<div class="oee-tiles">' + tile("oee", "Plant OEE") + tile("availability", "Availability") + tile("performance", "Performance") + tile("quality", "Quality") + "</div>";
+  const b = p.buckets || {};
+  const time = '<p class="note">Window ' + esc(ts(o.window.start)) + " → " + esc(ts(o.window.calculated_until)) + " · planned " + hms(b.planned_production_time_s) +
+    " (planned stops " + hms(b.planned_downtime_s) + ") · operating " + hms(b.operating_time_s) + " · availability losses " + hms(b.availability_loss_s) +
+    (b.speed_loss_s != null ? " · speed loss " + hms(b.speed_loss_s) + " · quality loss " + hms(b.quality_loss_s) : "") +
+    " · units " + num(p.total_units) + " (" + num(p.rejected_units) + " rejected)</p>";
+  const recon = o.reconciliation || {}, u = recon.units_vs_erpnext || {};
+  const checks = '<p class="note">' + (recon.buckets ? '<span class="tag ok">time buckets reconcile</span>' : '<span class="tag bad">time buckets do not reconcile</span>') + " " +
+    (u.match === true ? '<span class="tag ok">units match ERPNext Job Cards</span>' : u.match === false ? '<span class="tag bad">units differ from ERPNext</span>' : '<span class="tag">' + esc(u.skipped || "units not compared") + "</span>") + "</p>";
+  const rows = o.stations.map((s) => {
+    const src = Object.keys(s.items || {}).map((k) => esc(k) + " " + num(s.items[k].ideal_cycle_time_s, 1) + " s (" + esc(s.items[k].standard_source || "none") + ")").join("<br>");
+    const iss = (s.issues || []).filter((i) => i.severity !== "info").map((i) => esc(i.code)).join(", ");
+    return '<tr data-ws="' + esc(s.workstation) + '"><td><b>' + esc(s.workstation) + "</b></td><td>" + pct(s.availability) + "</td><td>" + pct(s.performance) + "</td><td>" + pct(s.quality) +
+      '</td><td><b class="' + vsTarget(s.oee, t.oee) + '">' + pct(s.oee) + "</b></td><td>" + hms(s.planned_production_time_s) + " / " + hms(s.operating_time_s) + "</td><td>" +
+      num(s.good_units) + " / " + num(s.rejected_units) + '</td><td class="note">' + (src || "–") + '</td><td class="note">' + (iss || "") + "</td></tr>";
+  }).join("");
+  const table = "<table><thead><tr><th>Machine</th><th>A</th><th>P</th><th>Q</th><th>OEE</th><th>Planned / run</th><th>Good / rej</th><th>Ideal cycle</th><th>Issues</th></tr></thead><tbody>" + rows + "</tbody></table>";
+  const par = p.pareto || [], maxMin = Math.max(1e-9, ...par.map((r) => r.minutes));
+  const pareto = par.length ? '<h2 style="margin-top:12px">Loss Pareto (plant)</h2><table class="pareto"><thead><tr><th>Loss</th><th>Minutes</th><th>OEE points</th><th>Cum %</th><th></th></tr></thead><tbody>' +
+    par.map((r) => "<tr><td>" + esc(r.reason) + ' <span class="note">' + esc(r.kind) + "</span></td><td>" + num(r.minutes, 1) + "</td><td>" + num(r.points, 2) + "</td><td>" + num(r.cum_pct, 1) +
+      '</td><td class="barcell"><div class="pbar k-' + esc(r.kind) + '" style="width:' + (100 * r.minutes / maxMin).toFixed(1) + '%"></div></td></tr>').join("") + "</tbody></table>"
+    : '<p class="note">No losses yet.</p>';
+  const sug = (o.analytics && o.analytics.suggestions) || [];
+  const sugs = '<h2 style="margin-top:12px">Suggestions</h2>' + (sug.length ? '<ol class="sug">' + sug.map((x) => '<li data-rule="' + esc(x.rule) + '">' + esc(x.message) +
+    ' <span class="act">→ ' + esc(x.action) + "</span></li>").join("") + "</ol>" : '<p class="note">No loss above ' + esc((o.analytics.rules || {}).min_points) + " OEE point(s).</p>");
+  const w = o.analytics && o.analytics.worst_machine;
+  const worst = w ? '<p class="note">Worst machine: <b>' + esc(w.workstation) + "</b> OEE " + pct(w.oee) + (w.biggest_loss ? " · biggest loss " + esc(w.biggest_loss.label) + " " + num(w.biggest_loss.minutes, 1) + " min (" + num(w.biggest_loss.points, 2) + " points)" : "") + "</p>" : "";
+  return '<div class="card" id="oee-card">' + head + tiles + time + checks + table + worst + pareto + sugs + "</div>";
+}
+
+function feedCard() {
+  if (!S.mon) return "";
+  const rows = S.feed.slice().reverse().slice(0, 150).map((e) => {
+    const what = e.kind === "machine"
+      ? esc(e.workstation) + " " + esc(e.from_state) + " → " + esc(e.to_state) + " (" + esc(e.cause_label || e.cause) + ", " + esc(e.source) + ")"
+      : esc(e.work_order) + " " + esc(e.step) + (e.operation ? " " + esc(e.operation) : "") + (e.qty ? " qty " + num(e.qty, 2) : "") + (e.rejected_qty ? " rejected " + num(e.rejected_qty, 2) : "");
+    return '<div data-seq="' + esc(e.kind + ":" + e.seq) + '"><span class="k-' + e.kind + '">' + esc(e.kind) + " #" + esc(e.seq) + "</span> " + esc(ts(e.sim_time)) + "  " + what + "</div>";
+  }).join("");
+  return '<div class="card"><h2>Events <span class="note">' + num(S.feed.length) + " shown · cursor m" + esc(S.cursor ? S.cursor.machine : 0) + " / w" + esc(S.cursor ? S.cursor.workflow : 0) + '</span></h2><div class="feed" id="feed">' + (rows || '<span class="note">No events yet.</span>') + "</div></div>";
+}
+
+function render(force) {
+  // Do not rebuild the page under an open dropdown or a field being typed in; render when it is left.
+  const a = document.activeElement;
+  if (!force && a && (a.tagName === "SELECT" || a.tagName === "INPUT") && a.closest("main")) { S.pending = true; return; }
+  S.pending = false;
+  $("h-env").textContent = (S.env && S.env.environment_state) || "–";
+  if (S.env && S.env.environment) $("h-site").textContent = S.env.environment;
+  $("h-live").innerHTML = S.stale ? '<span class="bad">STALE: last good read ' + esc(S.lastOk ? S.lastOk.toLocaleTimeString() : "never") + "</span>"
+    : S.lastOk ? '<span class="ok">live</span> · updated ' + esc(S.lastOk.toLocaleTimeString()) : "connecting…";
+  document.body.classList.toggle("stale", S.stale);
+  $("notice").innerHTML = S.err ? '<div class="alert">' + esc(S.err) + "</div>" : S.msg ? '<div class="msg">' + esc(S.msg) + "</div>" : "";
+  $("left").innerHTML = sessionCard() + controlsCard() + generatorCard() + productionCard() + newCard();
+  $("right").innerHTML = oeeCard() + machinesCard() + workOrdersCard() + breakdownsCard() + feedCard();
+}
+
+// ---------------------------------------------------------------- events
+document.addEventListener("change", (e) => {
+  if (e.target.id === "pick") { S.current = e.target.value; S.mon = null; S.feed = []; S.cursor = null; S.confirmReset = false; poll(true); return; }
+  if (e.target.dataset && e.target.dataset.wo && e.target.type === "checkbox") {
+    const i = S.selected.indexOf(e.target.dataset.wo); if (i >= 0) S.selected.splice(i, 1); else S.selected.push(e.target.dataset.wo);
+  }
+});
+document.addEventListener("focusout", () => setTimeout(() => { if (S.pending) render(); }, 0));
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b || b.disabled) return;
+  const a = b.dataset.act, s = S.mon && S.mon.session, sid = s && s.simulation_id;
+  if (a === "oee") {
+    const v = Number($("allow").value);
+    if (!(v >= 0)) { S.err = "The setup allowance must be 0 or more minutes."; render(true); return; }
+    S.allowance = v; S.oeeRev = null; return poll(true);
+  }
+  if (a === "gen-start") {
+    S.genPreset = $("gen-preset").value; S.genSeed = Number($("gen-seed").value) || 0;
+    return act("Start generator", () => api("generator_start", { session: sid, preset: S.genPreset, seed: S.genSeed }, "POST"));
+  }
+  if (a === "gen-stop") return act("Stop generator", () => api("generator_stop", { session: sid, reason: "Stopped from the sim console" }, "POST"));
+  if (a === "start") return act("Start", () => api("start", { session: sid }, "POST"));
+  if (a === "pause") return act("Pause", () => api("pause", { session: sid }, "POST"));
+  if (a === "resume") return act("Resume", () => api("resume", { session: sid }, "POST"));
+  if (a === "stop") return act("Stop", () => api("stop", { session: sid, reason: "Stopped from the sim console" }, "POST"));
+  if (a === "speed") { const v = Number($("speed").value); return act("Speed " + v + "×", () => api("set_speed", { session: sid, time_speed: v }, "POST")); }
+  if (a === "reset") {
+    if (!S.confirmReset) { S.confirmReset = true; render(true); return; }
+    return act("Reset", () => api("reset", { session: sid, force: ["RUNNING", "PAUSED"].includes(s.status) ? 1 : 0 }, "POST"));
+  }
+  if (a === "create") {
+    if (!S.selected.length) { S.err = "Select at least one Work Order."; render(true); return; }
+    return act("Create session", () => api("create", { work_orders: S.selected.slice(), time_speed: Number($("newspeed").value), title: $("title").value }, "POST"));
+  }
+  if (a === "move") {
+    const ws = b.dataset.ws, sel = document.querySelector('select[data-move="' + CSS.escape(ws) + '"]');
+    if (!sel || !sel.value) { S.err = "Pick a state change for " + ws + " first."; render(true); return; }
+    const [to, cause] = sel.value.split("|");
+    const mm = S.mon.machines.find((x) => x.workstation === ws) || {};
+    return act(ws + " → " + to, () => api("machine_transition", { session: sid, workstation: ws, to_state: to, cause: cause, source: "MANUAL",
+      event_id: "CONSOLE-" + sid + "-" + ws + "-" + Date.now(), note: "sim console", work_order: mm.job ? mm.job.work_order : undefined }, "POST"));
+  }
+  if (a === "next" || a === "run") {
+    const wo = b.dataset.wo, w = S.mon.work_orders.find((x) => x.work_order === wo), n = w && w.next;
+    // "Run to end" finishes a Work Order at once, faster than the routing allows: it passes the explicit override
+    // (Phase 10 owner decision), so its Performance reads over 100 %. Use the generator for OEE figures.
+    if (a === "run") return act("Run " + wo, () => api("workflow_run", { session: sid, work_order: wo, allow_over_speed: 1 }, "POST"));
+    if (n && n.step === "blocked" && /material/i.test(n.reason || "")) return act(wo + " check_materials", () => api("workflow_step", { session: sid, work_order: wo, step: "check_materials" }, "POST"));
+    if (!n || n.step === "blocked") return;
+    const args = { session: sid, work_order: wo, step: n.step, operation: n.operation, qty: n.qty, rejected_qty: n.rejected_qty, cycle: n.cycle };
+    const rejEl = $("rej-" + wo), rej = rejEl ? Math.max(0, Number(rejEl.value) || 0) : 0;
+    if (n.step === "produce" && rej > 0) { args.rejected_qty = Math.min(rej, n.qty); args.qty = Math.max(n.qty - args.rejected_qty, 0); }
+    return act(wo + " " + n.step, () => api("workflow_step", args, "POST"));
+  }
+});
+
+render(true);
+poll(true);
+setInterval(poll, POLL_MS);
+{% endraw %}
+</script>
+</body>
+</html>

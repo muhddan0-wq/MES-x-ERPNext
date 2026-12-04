@@ -1,0 +1,26 @@
+diff --git a/appsmith/README.md b/appsmith/README.md
+index 084cb2d..e470cfe 100644
+--- a/appsmith/README.md
++++ b/appsmith/README.md
+@@ -233,6 +233,21 @@ Only one line, with an IPv4 address, should appear. On a Docker setup other than
+ Docker Desktop, set `HOST_GATEWAY_IP=<IPv4 of the host as seen from containers>`
+ in `appsmith/.env`.
+ 
++## Simulation Centre (Phase 7)
++
++The **Simulation Centre** page controls the ERPNext *simulation* site, not live ERPNext. It has its own datasource
++`ErpSim` (`http://host.docker.internal:8010`) and its own query `ErpSim`, so it can reach only
++`/api/method/erpsim_session.api.*`. Live pages keep using `ERPNext`.
++
++- Set the sim API key and secret in AppSmith: **Datasources -> ErpSim -> Authorization**, `token KEY:SECRET`
++  (from `ERPSIM_HOME/secrets/sim-api.env`). The export carries a placeholder; never commit the real value.
++- Regenerate the page after changing `tools/simulation_centre.js` or `.css`:
++  `python3 appsmith/tools/add_simulation_centre.py appsmith/app/MES_TEST.json` (idempotent).
++- Reset is requested from the page and performed on the host. Keep this running while you use the page:
++  `python sim/simsession.py reset-watch` (from the repo root). Without it, a reset stays in RESETTING.
++- Check the page against the real sim (needs Chrome and `playwright-core`, outside the repo):
++  `node appsmith/tools/sim_page_check.js appsmith/app/MES_TEST.json <sim-api.env> [shots-dir]`.
++
+ ## Notes
+ 
+ - Windows with the WSL2 backend: if the embedded MongoDB is slow or fails to

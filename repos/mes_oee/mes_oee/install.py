@@ -1,11 +1,12 @@
 """Install / migrate hooks.
 
 ``ensure_dashboard_script`` creates the API Server Script ``mes_oee_dashboard`` from
-``server_scripts/mes_oee_dashboard.py``. The AppSmith widgets only allow paths matching
+``server_scripts/mes_oee_dashboard.py``; ``ensure_board_script`` does the same for ``mes_oee_board``
+(the read-only bridge to ``mes_oee.api.get_oee_board``). The AppSmith widgets only allow paths matching
 ``^/api/method/mes_[a-z_]+$``, so they cannot call ``mes_oee.api.get_oee`` directly; the
 Server Script forwards to it with ``frappe.call`` (available in the Server Script sandbox).
 
-Run by hand with:  bench --site <site> execute mes_oee.install.ensure_dashboard_script
+Run by hand with:  bench --site <site> execute mes_oee.install.ensure_scripts
 """
 
 from __future__ import annotations
@@ -15,17 +16,27 @@ import os
 import frappe
 
 API_METHOD = "mes_oee_dashboard"
+BOARD_METHOD = "mes_oee_board"
 MARKER = "# managed by mes_oee"
-SCRIPT_PATH = os.path.join(os.path.dirname(__file__), "server_scripts", "mes_oee_dashboard.py")
+SCRIPTS_DIR = os.path.join(os.path.dirname(__file__), "server_scripts")
+SCRIPT_PATH = os.path.join(SCRIPTS_DIR, "mes_oee_dashboard.py")
 
 
 def after_install():
     ensure_settings()
-    ensure_dashboard_script()
+    ensure_scripts()
 
 
 def after_migrate():
-    ensure_dashboard_script()
+    ensure_scripts()
+
+
+def ensure_scripts() -> list[str]:
+    return [ensure_dashboard_script(), ensure_board_script()]
+
+
+def ensure_board_script() -> str:
+    return ensure_script(BOARD_METHOD)
 
 
 def ensure_settings():
@@ -38,16 +49,20 @@ def ensure_settings():
     doc.save(ignore_permissions=True)
 
 
-def script_source() -> str:
-    with open(SCRIPT_PATH, encoding="utf-8") as fh:
+def script_source(method: str = API_METHOD) -> str:
+    with open(os.path.join(SCRIPTS_DIR, method + ".py"), encoding="utf-8") as fh:
         return fh.read()
 
 
 def ensure_dashboard_script() -> str:
-    """Create or refresh the wrapper. Returns what happened (also printed during migrate)."""
-    source = script_source()
+    return ensure_script(API_METHOD)
+
+
+def ensure_script(method: str) -> str:
+    """Create or refresh one wrapper. Returns what happened (also printed during migrate)."""
+    source = script_source(method)
     try:
-        name = frappe.db.get_value("Server Script", {"script_type": "API", "api_method": API_METHOD})
+        name = frappe.db.get_value("Server Script", {"script_type": "API", "api_method": method})
         if name:
             doc = frappe.get_doc("Server Script", name)
             if not (doc.script or "").startswith(MARKER):
@@ -59,15 +74,15 @@ def ensure_dashboard_script() -> str:
                 doc.save(ignore_permissions=True)
                 msg = f"Server Script {name} updated"
         else:
-            doc = frappe.get_doc({"doctype": "Server Script", "__newname": API_METHOD, "script_type": "API",
-                                  "api_method": API_METHOD, "allow_guest": 0, "disabled": 0, "script": source})
-            doc.insert(ignore_permissions=True, set_name=API_METHOD)
-            msg = f"Server Script {API_METHOD} created"
+            doc = frappe.get_doc({"doctype": "Server Script", "__newname": method, "script_type": "API",
+                                  "api_method": method, "allow_guest": 0, "disabled": 0, "script": source})
+            doc.insert(ignore_permissions=True, set_name=method)
+            msg = f"Server Script {method} created"
         frappe.db.commit()
     except Exception:
-        frappe.log_error(title="mes_oee: could not create Server Script mes_oee_dashboard")
-        msg = ("mes_oee: could not create the Server Script mes_oee_dashboard (see Error Log). Server "
+        frappe.log_error(title=f"mes_oee: could not create Server Script {method}")
+        msg = (f"mes_oee: could not create the Server Script {method} (see Error Log). Server "
                "Scripts must be enabled: bench set-config -g server_script_enabled 1. Or create it by "
-               "hand from mes_oee/server_scripts/mes_oee_dashboard.py")
+               f"hand from mes_oee/server_scripts/{method}.py")
     print(msg)
     return msg

@@ -1,0 +1,256 @@
+{
+ "autoname": "",
+ "creation": "2026-12-02 21:00:00.000000",
+ "custom": 0,
+ "description": "One simulation run on the erpsim site. Change its status only through the erpsim_session.api methods.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "status",
+  "environment",
+  "active_lock",
+  "col_lifecycle",
+  "started_at",
+  "stopped_at",
+  "generated_event_count",
+  "sec_clock",
+  "time_speed",
+  "sim_start_time",
+  "col_clock",
+  "sim_time",
+  "sim_elapsed_seconds",
+  "clock_anchor",
+  "sec_selection",
+  "workstations",
+  "work_orders",
+  "sec_production",
+  "machine_states_html",
+  "production_state",
+  "last_error",
+  "reset_requested_at",
+  "reset_requested_by",
+  "sec_log",
+  "transitions"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title"
+  },
+  {
+   "default": "IDLE",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "no_copy": 1,
+   "options": "IDLE\nSTARTING\nRUNNING\nPAUSED\nSTOPPING\nCOMPLETED\nRESETTING\nERROR",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "environment",
+   "fieldtype": "Data",
+   "label": "Simulation Environment",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Holds the environment key while the session is active, else empty. UNIQUE: at most one active session per environment.",
+   "fieldname": "active_lock",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Active Lock",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "col_lifecycle",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Start Timestamp",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "stopped_at",
+   "fieldtype": "Datetime",
+   "label": "Stop Timestamp",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "generated_event_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Generated Event Count",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_clock",
+   "fieldtype": "Section Break",
+   "label": "Simulation Clock"
+  },
+  {
+   "default": "60",
+   "description": "Simulated seconds per real second (60 = one simulated minute per real second).",
+   "fieldname": "time_speed",
+   "fieldtype": "Float",
+   "label": "Time Speed",
+   "reqd": 1
+  },
+  {
+   "description": "Where the simulation clock starts. Empty = the real time when the session starts.",
+   "fieldname": "sim_start_time",
+   "fieldtype": "Datetime",
+   "label": "Simulation Start Time"
+  },
+  {
+   "fieldname": "col_clock",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "As of the last state change or tick; the API status computes the live value.",
+   "fieldname": "sim_time",
+   "fieldtype": "Datetime",
+   "label": "Simulation Time",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sim_elapsed_seconds",
+   "fieldtype": "Float",
+   "label": "Simulated Seconds Elapsed",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "clock_anchor",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Clock Anchor",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_selection",
+   "fieldtype": "Section Break",
+   "label": "Selection"
+  },
+  {
+   "fieldname": "workstations",
+   "fieldtype": "Table",
+   "label": "Workstations",
+   "options": "Simulation Session Workstation"
+  },
+  {
+   "fieldname": "work_orders",
+   "fieldtype": "Table",
+   "label": "Work Orders",
+   "options": "Simulation Session Work Order"
+  },
+  {
+   "fieldname": "sec_production",
+   "fieldtype": "Section Break",
+   "label": "Production State"
+  },
+  {
+   "fieldname": "machine_states_html",
+   "fieldtype": "HTML",
+   "label": "Machine States"
+  },
+  {
+   "fieldname": "production_state",
+   "fieldtype": "JSON",
+   "label": "Current Production State",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reset_requested_at",
+   "fieldtype": "Datetime",
+   "label": "Reset Requested At",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reset_requested_by",
+   "fieldtype": "Data",
+   "label": "Reset Requested By",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sec_log",
+   "fieldtype": "Section Break",
+   "label": "Lifecycle Log"
+  },
+  {
+   "fieldname": "transitions",
+   "fieldtype": "Table",
+   "label": "Transitions",
+   "no_copy": 1,
+   "options": "Simulation Session Transition",
+   "read_only": 1
+  }
+ ],
+ "istable": 0,
+ "modified": "2026-12-03 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPSim Session",
+ "name": "Simulation Session",
+ "naming_rule": "By script",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 0,
+   "export": 1,
+   "permlevel": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 0,
+   "export": 1,
+   "permlevel": 0,
+   "print": 0,
+   "read": 1,
+   "report": 1,
+   "role": "Simulation Manager",
+   "share": 0,
+   "write": 1
+  }
+ ],
+ "show_title_field_in_link": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 0
+}

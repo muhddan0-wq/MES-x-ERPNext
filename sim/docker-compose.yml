@@ -1,0 +1,112 @@
+# erpsim: the disposable ERPNext v16 simulation stack. Separate Compose project, network and volumes
+# from the live comp_demo stack. Always drive it through sim/erpsim.py, which pins the project name,
+# this file and the secrets env file, and runs the safety guards.
+name: erpsim
+
+services:
+  db:
+    image: mariadb:11.8
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-flush-method=nosync
+      - --innodb-doublewrite=0
+      - --sync-binlog=0
+      - --skip-log-bin
+      - --innodb-buffer-pool-size=512M
+    environment:
+      MARIADB_ROOT_PASSWORD: ${ERPSIM_DB_ROOT_PASSWORD:?missing; run sim/erpsim.py init}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+    labels:
+      erpsim.role: db
+
+  redis-cache:
+    image: redis:6.2-alpine
+    labels:
+      erpsim.role: redis-cache
+
+  redis-queue:
+    image: redis:6.2-alpine
+    labels:
+      erpsim.role: redis-queue
+
+  bench:
+    image: erpsim-bench:v16
+    environment:
+      DB_ROOT_PASSWORD: ${ERPSIM_DB_ROOT_PASSWORD:?missing; run sim/erpsim.py init}
+      SITE_NAME: sim.localhost
+      ERPSIM: "1"
+    ports:
+      - "8010:8000"
+    volumes:
+      - bench_sites:/home/frappe/frappe-bench/sites
+      - bench_logs:/home/frappe/frappe-bench/logs
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_started
+      redis-queue:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000'"]
+      interval: 15s
+      timeout: 5s
+      start_period: 240s
+      retries: 20
+    labels:
+      erpsim.role: bench
+
+  # Phase 12: the generator runner. Ticks the active session's generator every ~2 s with no terminal open
+  # (erpsim_session.runner). Same image and sites volume as bench; no Docker socket and no published port, so it
+  # cannot reset anything (resets stay with `python sim/simsession.py reset-watch` on the host).
+  runner:
+    image: erpsim-bench:v16
+    command: ["bash", "-lc", "cd /home/frappe/frappe-bench/sites && exec /home/frappe/frappe-bench/env/bin/python -u -m erpsim_session.runner --site sim.localhost"]
+    environment:
+      SITE_NAME: sim.localhost
+      ERPSIM: "1"
+      ERPSIM_RUNNER_INTERVAL: "2"
+    volumes:
+      - bench_sites:/home/frappe/frappe-bench/sites
+      - bench_logs:/home/frappe/frappe-bench/logs
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_started
+      redis-queue:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/erpsim-runner.alive && test $$(( $$(date +%s) - $$(stat -c %Y /tmp/erpsim-runner.alive) )) -lt 30"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    labels:
+      erpsim.role: runner
+
+networks:
+  default:
+    name: erpsim_net
+
+volumes:
+  db_data:
+    name: erpsim_db_data
+    labels:
+      erpsim.role: working
+  bench_sites:
+    name: erpsim_bench_sites
+    labels:
+      erpsim.role: working
+  bench_logs:
+    name: erpsim_bench_logs

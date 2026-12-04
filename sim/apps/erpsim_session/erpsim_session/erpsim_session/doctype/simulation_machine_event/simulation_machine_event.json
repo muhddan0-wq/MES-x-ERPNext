@@ -1,0 +1,231 @@
+{
+ "creation": "2026-12-03 10:00:00.000000",
+ "custom": 0,
+ "description": "One machine state change in a simulation session (Phase 4). Written only by the erpsim_session machine engine; read-only.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "session",
+  "workstation",
+  "from_state",
+  "to_state",
+  "cause",
+  "cause_label",
+  "col_when",
+  "sim_time",
+  "sim_elapsed_seconds",
+  "previous_state_seconds",
+  "seq",
+  "source",
+  "sec_detail",
+  "event_id",
+  "work_order",
+  "note",
+  "col_detail",
+  "recorded_at",
+  "by_user",
+  "oee_state",
+  "oee_reason",
+  "mes_machine_issue",
+  "downtime_entry"
+ ],
+ "fields": [
+  {
+   "fieldname": "session",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Simulation Session",
+   "options": "Simulation Session",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "workstation",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Workstation",
+   "options": "Workstation",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "from_state",
+   "fieldtype": "Select",
+   "label": "From State",
+   "options": "RUNNING\nIDLE\nDOWN\nREPAIRING\nSETUP\nSTARVED\nBLOCKED\nQUALITY_HOLD\nOFFLINE",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "to_state",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "To State",
+   "options": "RUNNING\nIDLE\nDOWN\nREPAIRING\nSETUP\nSTARVED\nBLOCKED\nQUALITY_HOLD\nOFFLINE",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cause",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Cause",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cause_label",
+   "fieldtype": "Data",
+   "label": "Cause (label)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sim_time",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Simulation Time",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "Simulated seconds since the session's simulation start.",
+   "fieldname": "sim_elapsed_seconds",
+   "fieldtype": "Float",
+   "label": "Simulated Seconds Elapsed",
+   "read_only": 1
+  },
+  {
+   "description": "Simulated seconds the workstation spent in the From State.",
+   "fieldname": "previous_state_seconds",
+   "fieldtype": "Float",
+   "label": "Seconds in Previous State",
+   "read_only": 1
+  },
+  {
+   "description": "Order of this machine event within its session.",
+   "fieldname": "seq",
+   "fieldtype": "Int",
+   "label": "Sequence",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Source",
+   "options": "MANUAL\nENGINE\nSYSTEM",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "sec_detail",
+   "fieldtype": "Section Break",
+   "label": "Detail"
+  },
+  {
+   "description": "Idempotency key: a second event with the same id is not applied again.",
+   "fieldname": "event_id",
+   "fieldtype": "Data",
+   "label": "Event ID",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "work_order",
+   "fieldtype": "Link",
+   "label": "Work Order",
+   "options": "Work Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_detail",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "recorded_at",
+   "fieldtype": "Datetime",
+   "label": "Recorded At (real time)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "by_user",
+   "fieldtype": "Data",
+   "label": "By",
+   "read_only": 1
+  },
+  {
+   "description": "mes_oee state (RUNNING / PAUSED / DOWN / STOPPED).",
+   "fieldname": "oee_state",
+   "fieldtype": "Data",
+   "label": "OEE State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "oee_reason",
+   "fieldtype": "Data",
+   "label": "OEE Reason",
+   "read_only": 1
+  },
+  {
+   "description": "The MES Machine Issue this breakdown episode is mirrored into (DOWN / REPAIRING).",
+   "fieldname": "mes_machine_issue",
+   "fieldtype": "Link",
+   "label": "MES Machine Issue",
+   "options": "MES Machine Issue",
+   "read_only": 1
+  },
+  {
+   "description": "The standard ERPNext Downtime Entry written when this event closed a breakdown episode (Phase 5).",
+   "fieldname": "downtime_entry",
+   "fieldtype": "Link",
+   "label": "Downtime Entry",
+   "options": "Downtime Entry",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "istable": 0,
+ "modified": "2026-12-03 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPSim Session",
+ "name": "Simulation Machine Event",
+ "naming_rule": "By script",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Simulation Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "workstation",
+ "track_changes": 0
+}

@@ -2,9 +2,11 @@
 
     POST /api/method/mes_oee.api.get_oee             plant + per-workstation A/P/Q/OEE for a window
     POST /api/method/mes_oee.api.get_workstation_oee one workstation, with each day's engine result
+    POST /api/method/mes_oee.api.get_oee_board       get_oee + per-hour (or per-day) series and current state
 
 The AppSmith MES widgets may only call ``/api/method/mes_[a-z_]+``, so they reach ``get_oee``
-through the API Server Script ``mes_oee_dashboard`` (see ``mes_oee/install.py``).
+through the API Server Script ``mes_oee_dashboard`` and ``get_oee_board`` through ``mes_oee_board``
+(see ``mes_oee/install.py``).
 
 All ratios are fractions (0.873 = 87.3 %). ``None`` means "cannot be calculated" (e.g. no
 ideal cycle time, no planned time); the reason is in ``issues``. Values are never capped.
@@ -19,6 +21,7 @@ import frappe
 from frappe.utils import cint, getdate, now_datetime
 
 from . import __version__
+from .board import compute_board
 from .plant import compute_oee
 
 MAX_DAYS = 31
@@ -168,4 +171,29 @@ def get_workstation_oee(workstation, from_date=None, to_date=None, days=None, **
     d0, d1 = _window(from_date, to_date, days)
     out = _calculate(d0, d1, [workstation], include_days=True)
     out["station"] = out["stations"][0] if out["stations"] else None
+    return out
+
+
+def _job_cards(logs: list[dict]) -> dict[str, dict]:
+    names = sorted({r["job_card"] for r in logs if r.get("job_card")})
+    if not names:
+        return {}
+    rows = frappe.get_all("Job Card", filters={"name": ["in", names]},
+                          fields=["name", "work_order", "operation", "for_quantity", "total_completed_qty", "status"])
+    return {r["name"]: r for r in rows}
+
+
+@frappe.whitelist()
+def get_oee_board(from_date=None, to_date=None, days=None, workstations=None, **_ignored):
+    """Read-only: ``get_oee`` for the window, plus for each workstation and the plant a ``series`` (one
+    engine run per clock hour of the shift for a one-day window, per day otherwise) and each workstation's
+    ``current`` state from its Job Card time logs and Downtime Entries. No new formula (see board.py)."""
+    _check_permissions()
+    d0, d1 = _window(from_date, to_date, days)
+    only = _names(workstations)
+    as_of = now_datetime().replace(microsecond=0)
+    data = load_inputs(d0, d1, as_of, only)
+    out = compute_board(from_date=d0, to_date=d1, as_of=as_of, jobs=_job_cards(data["logs"]), **data)
+    out["engine_version"] = __version__
+    out["definitions"] = DEFINITIONS
     return out

@@ -1,0 +1,106 @@
+# erpsim copy of erpnext-copilot/mes/sites/p1-shah-alam.yaml for the SIMULATION site.
+# Differences: erp.* points at sim.localhost / erpsim-bench-1 / port 8010, api_user is the sim API user.
+code: P1
+name: Shah Alam Plant
+brand: SHRDC
+skip_item_tracking_labels: true
+
+# Values the MES server scripts read (rendered into _prelude.py at install time).
+plant_floor: P1 Shah Alam Plant
+site_prefix: "P1 "
+horizon_days: 60
+warehouses:
+  stores: P1 Stores - VPT
+  wip: P1 Work In Progress - VPT
+  fg: P1 Finished Goods - VPT
+
+# Where the Appsmith app and install scripts reach this site.
+erp:
+  site: sim.localhost
+  container: erpsim-bench-1
+  public_url: http://localhost:8010
+  datasource_url: http://host.docker.internal:8010
+appsmith:
+  url: http://localhost:8081
+
+# Generic install (setup/install-mes.ps1). Role -> Workstation Type that role works on.
+sector_roles:
+  MES Injection Moulding: P1 Injection Moulding
+  MES Coil Winding: P1 Coil Winding
+  MES Varnish Oven: P1 Varnish Impregnation Oven
+  MES Sub-Assembly: P1 Sub-Assembly Bench
+  MES Motor Assembly: P1 Motor Assembly
+  MES Final Assembly: P1 Final Assembly Line
+  MES Electrical Test: P1 Electrical Safety & Run Test
+  MES Packing: P1 Packing
+  MES Go-Kart Assembly: P1 Go-Kart Assembly
+api_user:
+  email: appsmith-mes-sim@local.test
+  roles: [Manufacturing User, Manufacturing Manager, Stock User, MES Batch Reader]
+test_users:
+  - {email: op1@local.test, first: Aina, last: Operator, roles: [Manufacturing User]}
+  - {email: sup1@local.test, first: Hafiz, last: Supervisor, roles: [Manufacturing Manager, Manufacturing User]}
+  - {email: maint1@local.test, first: Ravi, last: Maintenance, roles: [Maintenance User]}
+test_account_domain: local.test
+
+company:
+  name: Voltra Power Tools Sdn Bhd
+  abbr: VPT
+  currency: MYR
+  country: Malaysia
+
+calendar:
+  from_date: 2026-01-01
+  to_date: 2027-12-31
+  weekly_off: [Saturday, Sunday]
+  public_holidays_country: MY
+  shifts:
+    - ["08:00:00", "12:00:00"]
+    - ["13:00:00", "17:00:00"]
+
+workstations:
+  moulding:
+    - {code: IMM-01, capacity: 1}
+    - {code: IMM-02, capacity: 1}
+  winding:
+    - {code: WND-01, capacity: 1}
+    - {code: WND-02, capacity: 1}
+  varnish:
+    - {code: OVN-01, capacity: 20}
+  subassembly:
+    - {code: SAB-01, capacity: 1}
+    - {code: SAB-02, capacity: 1}
+  motor_assembly:
+    - {code: MAS-01, capacity: 1}
+  final_assembly:
+    - {code: FAL-01, capacity: 1}
+    - {code: FAL-02, capacity: 1}
+  testing:
+    - {code: TST-01, capacity: 1}
+  packing:
+    - {code: PCK-01, capacity: 1}
+
+demo_plan:
+  FG-DRL-800: 40
+  FG-RH-800: 25
+  FG-CS-1400: 30
+
+history_plans:
+  - {tag: history-2026-W45, start: 2026-11-02, FG-DRL-800: 40, FG-RH-800: 25, FG-CS-1400: 30}
+  - {tag: history-2026-W46, start: 2026-11-09, FG-DRL-800: 45, FG-RH-800: 20, FG-CS-1400: 30}
+  - {tag: history-2026-W47, start: 2026-11-16, FG-DRL-800: 40, FG-RH-800: 25, FG-CS-1400: 25}
+
+operators:
+  P1-IMM-01: Aiman Hakimi
+  P1-IMM-02: Nurul Izzah
+  P1-WND-01: Rajesh Kumar
+  P1-WND-02: Siti Aisyah
+  P1-OVN-01: Lim Wei Jie
+  P1-SAB-01: Farah Nadia
+  P1-SAB-02: Muthu Selvam
+  P1-MAS-01: Tan Mei Ling
+  P1-FAL-01: Hafiz Rahman
+  P1-FAL-02: Priya Devi
+  P1-TST-01: Chong Kar Wai
+  P1-PCK-01: Azlan Shah
+  P1-GKA-01: Muhd Dan

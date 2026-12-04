@@ -1,0 +1,68 @@
+{
+ "creation": "2026-12-02 21:00:00.000000",
+ "custom": 0,
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "from_state",
+  "to_state",
+  "at",
+  "by_user",
+  "sim_time",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "from_state",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_state",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "To",
+   "read_only": 1
+  },
+  {
+   "fieldname": "at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "by_user",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sim_time",
+   "fieldtype": "Datetime",
+   "label": "Simulation Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "modified": "2026-12-02 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPSim Session",
+ "name": "Simulation Session Transition",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

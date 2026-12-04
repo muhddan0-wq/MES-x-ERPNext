@@ -1,0 +1,55 @@
+/* ---- Simulation Centre (Phase 7) ---- */
+body.sc { background: #eef1f4; color: #1d2630; font: 14px/1.4 "Segoe UI", Arial, sans-serif; margin: 0; padding: 0 16px 24px; }
+.sc-banner { display: flex; gap: 12px; align-items: center; background: #b3261e; color: #fff; padding: 8px 14px; border-radius: 6px; margin: 12px 0; }
+.sc-banner b { letter-spacing: .08em; }
+.sc-banner .sc-site { margin-left: auto; opacity: .85; }
+.sc-head-bar { display: flex; align-items: baseline; gap: 16px; }
+.sc-head-bar h2 { margin: 4px 0 8px; font-size: 22px; }
+.sc-env { color: #56606b; }
+.sc-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1.2fr); gap: 14px; }
+.sc-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.sc-card { background: #fff; border: 1px solid #d5dbe1; border-radius: 8px; padding: 12px 14px; }
+.sc-card h3 { margin: 0 0 8px; font-size: 15px; }
+.sc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sc-head h3 { margin: 0; }
+.sc-state { padding: 2px 10px; border-radius: 12px; font-weight: 600; font-size: 12px; color: #fff; }
+.st-idle { background: #6b7785; } .st-run { background: #1d8a4c; } .st-pause { background: #c77700; }
+.st-done { background: #2b5ea7; } .st-reset { background: #7a3fb0; } .st-err { background: #b3261e; }
+.sc-tag { font-size: 12px; color: #2b5ea7; }
+.sc-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 10px; }
+.sc-kv span { display: block; color: #6b7785; font-size: 12px; }
+.sc-kv b { font-weight: 600; word-break: break-all; }
+.sc-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+.sc-btns button, .sc-speed button, .sc-card button { border: 1px solid #9aa5b1; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
+.sc-btns button.pri { background: #1d6fb8; color: #fff; border-color: #1d6fb8; }
+.sc-btns button.danger { background: #b3261e; color: #fff; border-color: #b3261e; }
+.sc-card button:disabled { opacity: .45; cursor: not-allowed; }
+.sc-speed { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.sc-speed select, .sc-form input, .sc-form select { font: inherit; padding: 4px 6px; border: 1px solid #9aa5b1; border-radius: 6px; }
+.sc-hint { color: #6b7785; font-size: 12px; }
+.sc-note { margin-top: 10px; padding: 8px; background: #f3edf9; border-radius: 6px; font-size: 13px; }
+.sc-err, .sc-alert { background: #fbe9e7; color: #8a1c14; padding: 8px 12px; border-radius: 6px; margin: 8px 0; }
+.sc-ok { background: #e6f4ea; color: #1b5e33; padding: 6px 12px; border-radius: 6px; margin: 8px 0; }
+.sc-empty { color: #6b7785; }
+.sc-form { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.sc-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #56606b; }
+.sc-wos { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 10px 0; max-height: 200px; overflow: auto; }
+.sc-wo { font-size: 13px; }
+.sc-machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.sc-mc { border: 1px solid #d5dbe1; border-left: 6px solid #9aa5b1; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.sc-mc .sc-ms { font-weight: 700; }
+.sc-mc small { color: #6b7785; }
+.m-run { border-left-color: #1d8a4c; } .m-idle { border-left-color: #6b7785; } .m-down { border-left-color: #b3261e; }
+.m-setup { border-left-color: #2b5ea7; } .m-hold { border-left-color: #c77700; } .m-off { border-left-color: #3a3f46; }
+.sc-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sc-t th, .sc-t td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #e4e8ec; vertical-align: top; }
+.sc-t td small { display: block; color: #6b7785; }
+.sc-t tr[data-pick] { cursor: pointer; }
+.sc-t tr.cur { background: #e8f1fb; }
+.sc-op { display: block; font-size: 12px; color: #56606b; }
+.sc-events { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; }
+.sc-ev { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: baseline; font-size: 13px; }
+.sc-ev small { color: #6b7785; }
+.sc-k { font-size: 11px; text-transform: uppercase; border-radius: 4px; padding: 1px 6px; background: #e4e8ec; text-align: center; }
+.sc-k-machine { background: #dbe8f7; } .sc-k-workflow { background: #e3f3e7; }
+@media (max-width: 800px) { .sc-grid { grid-template-columns: 1fr; } body.sc { padding: 0 16px 24px; } }

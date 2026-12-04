@@ -1,0 +1,55 @@
+# The MES on the SIMULATOR (Phase 11): a second, unchanged copy of the MES app in its own AppSmith on port 8082,
+# installed by the box installer (box/setup/mesbox.py) against the sim ERPNext (http://localhost:8010).
+#
+# Do not run this file by hand. `python sim/erpsim.py mes-up | mes-check | mes-setup | mes-status | mes-down` runs it
+# with project "erpsim-mes", checks the resolved config (no port 8000 or 8081, only erpsim_mes_* volumes) and passes
+# the settings file kept outside git (F:\ERPsessions\erpsim\mesbox\mesbox-sim.env) as ERPSIM_MES_ENV.
+#
+# It does not use the repository's root docker-compose.yml: that file's setup service reads the repo's .env, which
+# belongs to the live MES box. The live MES (AppSmith on 8081, its own Compose project and volume) is never touched.
+name: erpsim-mes
+
+services:
+  appsmith:
+    # The same AppSmith build as the box (docker-compose.yml at the repo root), pinned by digest.
+    image: appsmith/appsmith-ce:v2.7.2@sha256:1f456089b75edec495c005f0e94858aa5c6d1408fcac5f7c1e2d85d69bd1592d
+    restart: unless-stopped
+    ports:
+      - "8082:80"
+    volumes:
+      - appsmith_stacks:/appsmith-stacks
+    environment:
+      APPSMITH_DISABLE_TELEMETRY: "true"
+    extra_hosts:
+      - "host.docker.internal:${HOST_GATEWAY_IP:-192.168.65.254}"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost/api/v1/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      start_period: 180s
+      retries: 20
+
+  setup:
+    build:
+      context: ../..
+      dockerfile: box/setup/Dockerfile
+    image: erpsim-mes-setup:local
+    restart: "no"
+    profiles: ["setup"]
+    env_file:
+      - path: ${ERPSIM_MES_ENV:?run through python sim/erpsim.py mes-*}
+        required: true
+    environment:
+      APPSMITH_INTERNAL_URL: http://appsmith
+      APPSMITH_PUBLIC_URL: http://localhost:8082
+      MES_PORT: "8082"
+    volumes:
+      - setup_state:/state
+    extra_hosts:
+      - "host.docker.internal:${HOST_GATEWAY_IP:-192.168.65.254}"
+
+volumes:
+  appsmith_stacks:
+    name: erpsim_mes_appsmith_stacks
+  setup_state:
+    name: erpsim_mes_setup_state

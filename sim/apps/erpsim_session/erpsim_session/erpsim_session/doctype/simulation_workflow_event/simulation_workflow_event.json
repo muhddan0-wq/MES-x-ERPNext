@@ -1,0 +1,255 @@
+{
+ "creation": "2026-12-03 12:00:00.000000",
+ "custom": 0,
+ "description": "One manufacturing workflow step of a simulation session (Phase 5). Written only by the erpsim_session workflow engine; read-only.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "session",
+  "work_order",
+  "step",
+  "operation_idx",
+  "operation",
+  "qty",
+  "rejected_qty",
+  "col_when",
+  "sim_time",
+  "sim_elapsed_seconds",
+  "seq",
+  "source",
+  "sec_links",
+  "job_card",
+  "workstation",
+  "employee",
+  "col_links",
+  "stock_entry",
+  "machine_event",
+  "sec_detail",
+  "event_id",
+  "note",
+  "params",
+  "col_detail",
+  "recorded_at",
+  "by_user",
+  "result"
+ ],
+ "fields": [
+  {
+   "fieldname": "session",
+   "fieldtype": "Link",
+   "label": "Simulation Session",
+   "read_only": 1,
+   "options": "Simulation Session",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "work_order",
+   "fieldtype": "Link",
+   "label": "Work Order",
+   "read_only": 1,
+   "options": "Work Order",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "step",
+   "fieldtype": "Select",
+   "label": "Step",
+   "read_only": 1,
+   "options": "load\ncheck_materials\ntransfer_materials\nstart_operation\nproduce\ncomplete_operation\nmanufacture\ncomplete_work_order\njob_paused\njob_resumed",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "operation_idx",
+   "fieldtype": "Int",
+   "label": "Operation Row",
+   "read_only": 1
+  },
+  {
+   "fieldname": "operation",
+   "fieldtype": "Data",
+   "label": "Operation",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Good Qty",
+   "read_only": 1,
+   "description": "Good units of a produce step."
+  },
+  {
+   "fieldname": "rejected_qty",
+   "fieldtype": "Float",
+   "label": "Rejected Qty",
+   "read_only": 1,
+   "description": "Rejected units of a produce step (process loss, never finished goods)."
+  },
+  {
+   "fieldname": "col_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sim_time",
+   "fieldtype": "Datetime",
+   "label": "Simulation Time",
+   "read_only": 1,
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sim_elapsed_seconds",
+   "fieldtype": "Float",
+   "label": "Simulated Seconds Elapsed",
+   "read_only": 1,
+   "description": "Simulated seconds since the session's simulation start."
+  },
+  {
+   "fieldname": "seq",
+   "fieldtype": "Int",
+   "label": "Sequence",
+   "read_only": 1,
+   "reqd": 1,
+   "description": "Order of this workflow event within its session."
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "read_only": 1,
+   "options": "MANUAL\nENGINE\nSYSTEM",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "sec_links",
+   "fieldtype": "Section Break",
+   "label": "ERPNext records"
+  },
+  {
+   "fieldname": "job_card",
+   "fieldtype": "Link",
+   "label": "Job Card",
+   "read_only": 1,
+   "options": "Job Card",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "workstation",
+   "fieldtype": "Link",
+   "label": "Workstation",
+   "read_only": 1,
+   "options": "Workstation",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "read_only": 1,
+   "options": "Employee"
+  },
+  {
+   "fieldname": "col_links",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "label": "Stock Entry",
+   "read_only": 1,
+   "options": "Stock Entry"
+  },
+  {
+   "fieldname": "machine_event",
+   "fieldtype": "Data",
+   "label": "Machine Event ID",
+   "read_only": 1,
+   "description": "Event id of the Simulation Machine Event this step caused or followed."
+  },
+  {
+   "fieldname": "sec_detail",
+   "fieldtype": "Section Break",
+   "label": "Detail"
+  },
+  {
+   "fieldname": "event_id",
+   "fieldtype": "Data",
+   "label": "Event ID",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "description": "Idempotency key: a second step with the same id is not applied again."
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "params",
+   "fieldtype": "JSON",
+   "label": "Request",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_detail",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "recorded_at",
+   "fieldtype": "Datetime",
+   "label": "Recorded At (real time)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "by_user",
+   "fieldtype": "Data",
+   "label": "By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "JSON",
+   "label": "Result",
+   "read_only": 1,
+   "description": "What ERPNext did (documents, quantities, statuses)."
+  }
+ ],
+ "in_create": 1,
+ "istable": 0,
+ "modified": "2026-12-03 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPSim Session",
+ "name": "Simulation Workflow Event",
+ "naming_rule": "By script",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Simulation Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "work_order",
+ "track_changes": 0
+}

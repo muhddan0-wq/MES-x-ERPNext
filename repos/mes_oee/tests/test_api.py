@@ -126,7 +126,7 @@ class APITest(unittest.TestCase):
             sys.modules.pop(m, None)
 
     def test_endpoints_are_whitelisted(self):
-        self.assertEqual({f.__name__ for f in self.frappe.whitelisted}, {"get_oee", "get_workstation_oee"})
+        self.assertEqual({f.__name__ for f in self.frappe.whitelisted}, {"get_oee", "get_workstation_oee", "get_oee_board"})
 
     def test_get_oee_today(self):
         out = self.api.get_oee(days=1, operator="tester@demo.local")     # extra widget key ignored

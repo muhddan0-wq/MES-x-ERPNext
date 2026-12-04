@@ -10,7 +10,9 @@
 document.body.classList.remove("sf");
 document.body.classList.add("pd");
 
-const D = { data: null, oee: null, oeeErr: null, days: 1, timer: null };
+const D = { data: null, oee: null, oeeErr: null, days: 1, timer: null,
+  // Machines view (overview tiles -> workstation detail), next to the plant view. See "Machines view" below.
+  view: "plant", ws: null, metric: "oee", filter: "", range: "today", board: null, boardErr: null, boardKey: "" };
 const GREEN = "#6abf3b", RED = "#e74c3c", ORANGE = "#f39a33", BLUE = "#2678c2", LINE = "#2b7bd6";
 
 // Engine ratios are fractions; colour against the target from OEE Settings.
@@ -119,6 +121,11 @@ function oeeCard() {
 }
 
 function render() {
+  if (D.view !== "plant") { renderMachines(); return; }
+  renderPlant();
+}
+
+function renderPlant() {
   const d = D.data;
   if (!d) { $("#app").innerHTML = '<div class="pd-head"><div class="logo"><i>&#9670;</i>SHRDC</div><div class="t">Plant dashboard</div></div><div style="color:#fff;padding:20px">Loading&hellip;</div>'; return; }
   const t = d.totals, o = D.oee, p = o ? o.plant : {}, tg = o ? o.targets : {};
@@ -129,7 +136,7 @@ function render() {
   const lossRows = o ? o.downtime_pareto : d.downtime_pareto;
   const h = '<div class="pd-head"><div class="logo"><i>&#9670;</i>SHRDC</div><div class="t">P1 Shah Alam Plant</div>' +
     '<button data-days="1" class="' + (D.days === 1 ? "on" : "") + '">Today</button><button data-days="7" class="' + (D.days === 7 ? "on" : "") + '">7 days</button>' +
-    '<a href="#" data-nav="Shopfloor">&larr; Station screen</a><span class="clock">' + esc(fmtDT(d.now)) + "</span></div>" +
+    '<button data-view="machines">Machines</button><a href="#" data-nav="Shopfloor">&larr; Station screen</a><span class="clock">' + esc(fmtDT(d.now)) + "</span></div>" +
     '<div class="pd-grid"><div class="pd-col">' +
     '<div class="pd-card pd-top"><div class="plant ' + plantState + '"><div>Plant<small>' + (t.machines_down ? t.machines_down + " machine" + (t.machines_down > 1 ? "s" : "") + " down" : plantState === "warn" ? "Machine problem reported" : "All machines running") + "</small></div></div>" +
     '<div class="k"><div class="l">Complete <span>' + winTxt + '</span></div><div class="v">' + num(t.complete, 0) + "</div></div>" +
@@ -161,6 +168,11 @@ function render() {
 }
 
 async function load() {
+  if (D.view !== "plant") return loadMachines();
+  return loadPlant();
+}
+
+async function loadPlant() {
   const days = D.days;
   const [dash, oee] = await Promise.allSettled([api("mes_sf_dashboard", { days: days }), MES.post("mes_oee_dashboard", { days: days })]);
   if (days !== D.days) return;          // the window changed while these were in flight
@@ -179,6 +191,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-days]");
   if (!b) return;
   D.days = +b.dataset.days;
+  D.range = D.days === 7 ? "7d" : "today";
   load();
 });
 
@@ -187,8 +200,278 @@ startPage(() => {
     $("#app").innerHTML = '<div style="color:#fff;padding:20px">No signed-in user. Open this page while logged in to Appsmith.</div>';
     return;
   }
+  const q = (appsmith.model && appsmith.model.query) || {};
+  if (q.view === "machines" || q.ws) { D.view = "machines"; D.ws = q.ws || null; }
+  if (q.metric && METRICS[q.metric]) D.metric = q.metric;
+  if (q.range && RANGES[q.range]) D.range = q.range;
   render();
   load();
   D.timer = setInterval(load, 30000);
+});
+
+// ---- Machines view: overview tiles -> workstation detail (Phase 11) ----
+// One read-only call, mes_oee_board (API Server Script -> mes_oee.api.get_oee_board): the same engine figures as
+// mes_oee_dashboard for the window, plus each workstation's per-hour (per-day for 7 days) series and its current
+// state from Job Card time logs and Downtime Entries. The page only renders; it computes no OEE of its own.
+const METRICS = { oee: ["OEE", "oee"], availability: ["Availability", "availability"], performance: ["Performance", "performance"], quality: ["Quality", "quality"] };
+const RANGES = { today: "Today", yesterday: "Yesterday", "7d": "7 days" };
+const ST_TXT = { running: "Running", idle: "Idle", stopped: "Stopped", no_data: "No data" };
+const BREAKDOWN = /malfunction|breakdown|maintenance|failure/i;
+const SETUP = /set ?up|changeover/i;
+
+// A ratio against its target: green at/above, orange within 15 points below, red below that, amber over 100 %
+// ("check data": the engine never caps), grey when it cannot be calculated.
+function mClass(f, target) {
+  if (f === null || f === undefined) return "na";
+  if (f > 1 + 1e-9) return "over";
+  const t = target === null || target === undefined ? 0.85 : target;
+  return f >= t ? "good" : f >= t - 0.15 ? "mid" : "bad";
+}
+function mTxt(f) { return f === null || f === undefined ? "–" : num(100 * f, f >= 1 ? 0 : 1) + "%"; }
+function pctTxt(f) { return f === null || f === undefined ? "–" : Math.round(100 * f) + "%"; }
+
+function dur(sec) {
+  if (sec === null || sec === undefined) return "";
+  const m = Math.floor(sec / 60);
+  if (m < 1) return "<1m";
+  if (m < 60) return m + "m";
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + "h" + (m % 60 ? " " + (m % 60) + "m" : "");
+  return Math.floor(h / 24) + "d " + (h % 24) + "h";
+}
+
+// Header colour = the state the MES knows: running green, idle blue, breakdown red, setup / other stops orange,
+// no data grey.
+function stateOf(st) {
+  const c = (st && st.current) || { state: "no_data" };
+  let cls = { running: "run", idle: "idle", stopped: "stop", no_data: "nodata" }[c.state] || "nodata";
+  let txt = ST_TXT[c.state] || "No data";
+  if (c.state === "stopped") {
+    txt = c.reason || "Stopped";
+    if (BREAKDOWN.test(c.reason || "")) cls = "down";
+    else if (SETUP.test(c.reason || "")) txt = "Setup · " + c.reason;
+  }
+  if (c.state === "idle" && c.after) txt = "Idle after " + c.after;
+  return { cls: cls, txt: txt, time: dur(c.seconds), since: c.since };
+}
+
+function windowArgs() {
+  if (D.range === "yesterday") { const y = isoDate(addDays(new Date(), -1)); return { from_date: y, to_date: y }; }
+  return { days: D.range === "7d" ? 7 : 1 };
+}
+
+function boardError(msg) {
+  if (/mes_oee_board/.test(msg)) {
+    return "This ERPNext site's OEE engine (the mes_oee app) has no mes_oee_board yet. Update mes_oee on the site " +
+      "(bench migrate) to use the machine view; the plant view still works.";
+  }
+  return msg;
+}
+
+async function loadMachines() {
+  const args = windowArgs(), key = D.view + "|" + D.range + "|" + (D.ws || "");
+  if (D.ws) args.workstations = [D.ws];
+  else if (D.data && D.data.stations && D.data.stations.length) args.workstations = D.data.stations.map((s) => s.workstation);
+  try {
+    const b = await MES.post("mes_oee_board", args);
+    if (key !== D.view + "|" + D.range + "|" + (D.ws || "")) return;   // the view changed while in flight
+    if (!b || !b.plant) throw new Error("unexpected reply from mes_oee_board");
+    D.board = b; D.boardErr = null; D.boardKey = key;
+  } catch (e) {
+    if (key !== D.view + "|" + D.range + "|" + (D.ws || "")) return;
+    D.board = null; D.boardErr = boardError(e.message); D.boardKey = key;
+  }
+  render();
+  if (!D.data && !D.ws) {                       // the plant floor's workstation list, for the tiles and the filter
+    api("mes_sf_dashboard", { days: 1 }).then((d) => { D.data = d; if (D.view === "machines" && !D.ws) loadMachines(); }).catch(() => {});
+  }
+}
+
+function ring(value, cls, size, stroke, inner) {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r, f = value === null || value === undefined ? 0 : Math.max(0, Math.min(1, value));
+  return '<svg class="mv-ring ' + cls + '" viewBox="0 0 ' + size + " " + size + '" width="' + size + '" height="' + size + '">' +
+    '<circle class="trk" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" stroke-width="' + stroke + '" fill="none"/>' +
+    '<circle class="val" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + r + '" stroke-width="' + stroke + '" fill="none" stroke-linecap="round"' +
+    ' stroke-dasharray="' + (f * c).toFixed(1) + " " + c.toFixed(1) + '" transform="rotate(-90 ' + size / 2 + " " + size / 2 + ')"/>' + (inner || "") + "</svg>";
+}
+
+function sparkBars(series, key) {
+  if (!series.length) return '<div class="mv-nobars">No shift hours in this window</div>';
+  const max = Math.max.apply(null, series.map((p) => p[key] || 0)) || 1;
+  return '<div class="mv-bars">' + series.map((p) => '<i style="height:' + Math.max(2, Math.round(100 * (p[key] || 0) / max)) + '%" title="' +
+    esc(p.label + ": " + num(p[key] || 0, 0) + " parts") + '"></i>').join("") + "</div>";
+}
+
+function jobTxt(st) {
+  const j = st && st.current && st.current.job;
+  if (!j) return "No job";
+  return (j.work_order || j.job_card || "") + (j.operation ? " · " + j.operation : "");
+}
+
+function tile(st, name, targets) {
+  const [label, key] = METRICS[D.metric];
+  const v = st ? st[key] : null, s = stateOf(st);
+  // A figure over 100 % anywhere (usually Performance) makes the OEE built on it suspect too: amber, "check data".
+  const over = st ? ["availability", "performance", "quality"].filter((k) => st[k] !== null && st[k] > 1 + 1e-9) : [];
+  const cls = over.length && v !== null ? "over" : mClass(v, targets[key]);
+  const series = (st && st.series) || [];
+  const first = series[0], last = series[series.length - 1];
+  const inner = '<text x="80" y="62" class="mv-pct">' + esc(cls === "over" ? mTxt(v) : pctTxt(v)) + '</text><text x="80" y="78" class="mv-lab">' +
+    esc(label.toUpperCase()) + '</text><text x="80" y="112" class="mv-parts">' + num(st ? st.good_units : 0, 0) + '</text><text x="80" y="128" class="mv-lab">GOOD PARTS</text>';
+  return '<div class="mv-tile ' + cls + '" data-ws="' + esc(name) + '" title="Open ' + esc(name) + '">' +
+    '<div class="mv-th ' + s.cls + '"><b>' + esc(name) + "</b><span>" + esc((s.time ? s.time + " · " : "") + s.txt) + "</span></div>" +
+    '<div class="mv-tb">' + ring(v, cls, 160, 14, inner) +
+    (cls === "over" ? '<div class="mv-check">' + esc(over.length ? over.map((k) => k[0].toUpperCase()).join(", ") + " " : "") + "over 100 %: check data</div>" : "") +
+    '<div class="mv-apq">A ' + pctTxt(st && st.availability) + " · P " + pctTxt(st && st.performance) + " · Q " + pctTxt(st && st.quality) + "</div>" +
+    '<div class="mv-job">' + esc(jobTxt(st)) + "</div></div>" +
+    '<div class="mv-tf">' + sparkBars(series, "total_units") +
+    '<div class="mv-ax"><span>' + esc(first ? (D.board.bucket === "day" ? first.label.slice(5) : first.start.slice(11, 16)) : "") + "</span><span>" +
+    esc(D.board.bucket === "day" ? "parts per day" : "parts per hour") + "</span><span>" +
+    esc(last ? (D.board.bucket === "day" ? last.label.slice(5) : last.end.slice(11, 16)) : "") + "</span></div></div></div>";
+}
+
+function machinesHead(title) {
+  const names = D.data && D.data.stations ? D.data.stations.map((s) => s.workstation) : (D.board ? D.board.stations.map((s) => s.workstation) : []);
+  return '<div class="pd-head mv-head"><div class="logo"><i>&#9670;</i>SHRDC</div><div class="t">' + title + "</div>" +
+    (D.ws ? '<button data-mv="back">&larr; All machines</button>' : '<button data-view="plant">&larr; Plant view</button>') +
+    Object.keys(RANGES).map((k) => '<button data-range="' + k + '" class="' + (D.range === k ? "on" : "") + '">' + RANGES[k] + "</button>").join("") +
+    (D.ws ? "" : '<select data-mv="filter"><option value="">All machines</option>' + names.map((n) =>
+      '<option value="' + esc(n) + '"' + (D.filter === n ? " selected" : "") + ">" + esc(n) + "</option>").join("") + "</select>" +
+      '<select data-mv="metric">' + Object.keys(METRICS).map((k) => '<option value="' + k + '"' + (D.metric === k ? " selected" : "") + ">" +
+        METRICS[k][0] + "</option>").join("") + "</select>") +
+    '<button data-mv="full" title="Full screen">&#x26F6;</button>' +
+    '<span class="clock">' + esc(D.board ? fmtDT(D.board.window.as_of) : "") + "</span></div>";
+}
+
+function renderMachines() {
+  if (D.ws) { renderDetail(); return; }
+  const b = D.board;
+  let body;
+  if (D.boardErr) body = '<div class="mv-msg err">' + esc(D.boardErr) + "</div>";
+  else if (!b) body = '<div class="mv-msg">Loading machine figures&hellip;</div>';
+  else {
+    const by = {};
+    b.stations.forEach((s) => { by[s.workstation] = s; });
+    let names = D.data && D.data.stations ? D.data.stations.map((s) => s.workstation) : b.stations.map((s) => s.workstation);
+    if (D.filter) names = names.filter((n) => n === D.filter);
+    body = names.length ? '<div class="mv-grid">' + names.map((n) => tile(by[n], n, b.targets)).join("") + "</div>"
+      : '<div class="mv-msg">No workstation had planned time or activity in this window.</div>';
+    body += '<div class="mv-foot">Plant ' + esc(RANGES[D.range].toLowerCase()) + ": OEE " + mTxt(b.plant.oee) + " · A " + mTxt(b.plant.availability) +
+      " · P " + mTxt(b.plant.performance) + " · Q " + mTxt(b.plant.quality) + " · targets OEE " + pctTxt(b.targets.oee) +
+      " · mes_oee engine " + esc(b.engine_version || "") + ". Click a machine for its detail.</div>";
+  }
+  $("#app").innerHTML = machinesHead("Machines · P1 Shah Alam Plant") + body;
+}
+
+function chart(series, key, opts) {
+  if (!series.length) return '<div class="pd-empty">No shift hours in this window</div>';
+  const W = 520, H = 190, L = 34, B = 24, T = 10, n = series.length, slot = (W - L - 6) / n, bw = Math.max(3, Math.min(34, slot - 6));
+  const vals = series.map((p) => p[key]);
+  const max = opts.pct ? Math.max(1, ...vals.filter((v) => v !== null && v !== undefined)) : (Math.max(0, ...vals.filter((v) => v !== null && v !== undefined)) || 1);
+  const y = (v) => H - B - (v / max) * (H - B - T);
+  const ticks = opts.pct ? [0, 0.5, 1] : [0, max / 2, max];
+  let svg = '<svg viewBox="0 0 ' + W + " " + H + '">' + ticks.map((t) => '<line x1="' + L + '" x2="' + W + '" y1="' + y(t) + '" y2="' + y(t) + '" class="grid"/>' +
+    '<text x="' + (L - 4) + '" y="' + (y(t) + 3) + '" text-anchor="end">' + (opts.pct ? Math.round(100 * t) + "%" : num(t, t < 10 ? 1 : 0)) + "</text>").join("");
+  svg += series.map((p, i) => {
+    const v = p[key], x = L + 3 + i * slot + (slot - bw) / 2;
+    const lab = D.board.bucket === "day" ? p.label.slice(8) : p.label.slice(0, 2);
+    const bar = v === null || v === undefined ? "" : '<rect x="' + x.toFixed(1) + '" y="' + y(v).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (H - B - y(v)).toFixed(1) +
+      '" class="' + (opts.pct ? "b-" + mClass(v, opts.target) : opts.cls) + '"><title>' + esc(p.label + ": " + (opts.pct ? mTxt(v) : num(v, 0))) + "</title></rect>";
+    return bar + '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(lab) + "</text>";
+  }).join("");
+  if (opts.target !== undefined && opts.target !== null) {
+    svg += '<line x1="' + L + '" x2="' + W + '" y1="' + y(opts.target) + '" y2="' + y(opts.target) + '" class="tgt"/><text x="' + W + '" y="' + (y(opts.target) - 3) +
+      '" text-anchor="end" class="tgt-t">target ' + pctTxt(opts.target) + "</text>";
+  }
+  return svg + "</svg>";
+}
+
+function lossBars(loss) {
+  const rows = Object.keys(loss || {}).map((k) => [k, loss[k]]).filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  if (!rows.length) return '<div class="pd-empty">No availability loss recorded in this window</div>';
+  const max = rows[0][1];
+  return '<div class="mv-loss">' + rows.map((r) => '<div class="r"><span class="t">' + esc(dur(r[1])) + '</span><span class="b ' + (BREAKDOWN.test(r[0]) ? "down" : SETUP.test(r[0]) ? "setup" : /job card/i.test(r[0]) ? "idle" : "stop") +
+    '" style="width:' + Math.max(4, Math.round(100 * r[1] / max)) + '%">' + esc(r[0]) + "</span></div>").join("") + "</div>";
+}
+
+function issueList(st, plantIssues) {
+  const all = (st.issues || []).concat(plantIssues || []);
+  const loss = Object.keys(st.loss_by_reason_s || {}).map((k) => [k, st.loss_by_reason_s[k]]).sort((a, b) => b[1] - a[1]);
+  const lines = [];
+  if (loss.length && st.planned_production_time_s) {
+    lines.push('<li class="tip"><b>Largest loss:</b> ' + esc(loss[0][0]) + ", " + esc(dur(loss[0][1])) + " (" +
+      num(100 * loss[0][1] / st.planned_production_time_s, 1) + " % of planned production time).</li>");
+  }
+  if (st.performance !== null && st.performance > 1 + 1e-9) {
+    lines.push('<li class="warning"><b>Performance over 100 %:</b> more units than the ideal cycle time allows. Check the ideal cycle time (OEE Cycle Standard or the routing) and the reported quantities.</li>');
+  }
+  all.forEach((i) => lines.push('<li class="' + esc(i.severity) + '"><b>' + esc(i.code) + (i.count > 1 ? " ×" + i.count : "") + ":</b> " + esc(i.message) + "</li>"));
+  return lines.length ? '<ul class="mv-issues">' + lines.join("") + "</ul>" : '<div class="pd-empty">No data checks raised for this window.</div>';
+}
+
+function renderDetail() {
+  const b = D.board, ws = D.ws;
+  let body;
+  const st = b && b.stations.find((s) => s.workstation === ws);
+  if (D.boardErr) body = '<div class="mv-msg err">' + esc(D.boardErr) + "</div>";
+  else if (!b || D.boardKey !== D.view + "|" + D.range + "|" + ws) body = '<div class="mv-msg">Loading ' + esc(ws) + "&hellip;</div>";
+  else if (!st) body = '<div class="mv-msg">' + esc(ws) + " had no planned time or activity in this window.</div>";
+  else {
+    const t = b.targets, s = stateOf(st), series = st.series || [];
+    const rings = ring(st.availability, "a", 230, 13) + '<div class="mv-rp">' + ring(st.performance, "p", 196, 13) + '</div><div class="mv-rq">' + ring(st.quality, "q", 162, 13) +
+      '</div><div class="mv-ro"><div class="v ' + mClass(st.oee, t.oee) + '">' + mTxt(st.oee) + "</div><div>OEE</div></div>";
+    const per = b.bucket === "day" ? "per day" : "per hour";
+    body = '<div class="mv-detail">' +
+      '<div class="pd-card mv-oee"><h3>OEE <span class="pd-h">' + esc(RANGES[D.range].toLowerCase()) + "</span></h3>" +
+      '<div class="mv-state ' + s.cls + '">' + esc(s.txt) + (s.time ? " · " + esc(s.time) : "") + (s.since ? '<small>since ' + esc(fmtDT(s.since)) + "</small>" : "") + "</div>" +
+      '<div class="mv-rings">' + rings + "</div>" +
+      '<div class="mv-kv"><div><span>Target</span><b>' + pctTxt(t.oee) + '</b></div><div class="a"><span>Availability</span><b class="' + mClass(st.availability, t.availability) + '">' + mTxt(st.availability) +
+      '</b></div><div class="p"><span>Performance</span><b class="' + mClass(st.performance, t.performance) + '">' + mTxt(st.performance) + '</b></div><div class="q"><span>Quality</span><b class="' +
+      mClass(st.quality, t.quality) + '">' + mTxt(st.quality) + "</b></div></div>" +
+      '<div class="pd-sub">' + num(st.good_units, 0) + " good of " + num(st.total_units, 0) + " · " + hrs(st.operating_time_s) + " running of " + hrs(st.planned_production_time_s) +
+      " planned · " + esc(jobTxt(st)) + "</div></div>" +
+      '<div class="pd-card"><h3>Good quantity <span class="pd-h">' + per + '</span></h3><div class="mv-ch">' + chart(series, "good_units", { cls: "b-qty" }) + "</div></div>" +
+      '<div class="pd-card"><h3>Scrap <span class="pd-h">rejected units ' + per + '</span></h3><div class="mv-ch">' + chart(series, "rejected_units", { cls: "b-scrap" }) + "</div></div>" +
+      '<div class="pd-card"><h3>Downtime by reason <span class="pd-h">availability losses</span></h3>' + lossBars(st.loss_by_reason_s) + "</div>" +
+      '<div class="pd-card"><h3>Availability <span class="pd-h">' + per + '</span></h3><div class="mv-ch">' + chart(series, "availability", { pct: 1, target: t.availability }) + "</div></div>" +
+      '<div class="pd-card"><h3>Performance <span class="pd-h">' + per + '</span></h3><div class="mv-ch">' + chart(series, "performance", { pct: 1, target: t.performance }) + "</div></div>" +
+      '<div class="pd-card mv-two"><h3>OEE <span class="pd-h">' + per + '</span></h3><div class="mv-ch">' + chart(series, "oee", { pct: 1, target: t.oee }) + "</div></div>" +
+      '<div class="pd-card"><h3>Data checks and issues <span class="pd-h">mes_oee engine ' + esc(b.engine_version || "") + "</span></h3>" + issueList(st, b.plant.issues) + "</div>" +
+      "</div>";
+  }
+  $("#app").innerHTML = machinesHead(esc(ws)) + body;
+}
+
+function setView(view, ws) {
+  D.view = view; D.ws = ws || null;
+  if (view === "plant") { if (D.range === "yesterday") D.range = "today"; D.days = D.range === "7d" ? 7 : 1; }
+  render();
+  load();
+}
+
+document.addEventListener("click", (e) => {
+  const v = e.target.closest && e.target.closest("[data-view]");
+  if (v) { setView(v.dataset.view); return; }
+  const r = e.target.closest && e.target.closest("[data-range]");
+  if (r) { D.range = r.dataset.range; D.days = D.range === "7d" ? 7 : 1; render(); load(); return; }
+  const m = e.target.closest && e.target.closest("[data-mv]");
+  if (m && m.dataset.mv === "back") { setView("machines"); return; }
+  if (m && m.dataset.mv === "full") {
+    const el = document.documentElement;
+    const p = el.requestFullscreen ? el.requestFullscreen() : null;
+    if (p && p.catch) p.catch(() => document.body.classList.toggle("mv-kiosk"));
+    else if (!p) document.body.classList.toggle("mv-kiosk");
+    return;
+  }
+  const t = e.target.closest && e.target.closest(".mv-tile[data-ws]");
+  if (t) setView("machines", t.dataset.ws);
+});
+
+document.addEventListener("change", (e) => {
+  const m = e.target.closest && e.target.closest("[data-mv]");
+  if (!m) return;
+  if (m.dataset.mv === "metric") D.metric = m.value;
+  if (m.dataset.mv === "filter") D.filter = m.value;
+  render();
 });
 // ---- end Plant dashboard ----
