@@ -89,7 +89,7 @@ const CSRF = document.querySelector('meta[name="csrf-token"]').content;
 const S = { env: null, sessions: [], options: null, current: null, mon: null, cursor: null, feed: [], tick: 0,
             busy: false, err: null, msg: null, lastOk: null, stale: false, selected: [], confirmReset: false, pending: false,
             oee: null, oeeRev: null, oeeErr: null, oeeAt: null, allowance: 30,
-            gen: null, genErr: null, presets: null, genPreset: "good_day", genSeed: 1 };
+            gen: null, genErr: null, presets: null, genPreset: null, genSeed: null };
 const SPEEDS = [1, 10, 60, 120, 600, 3600];
 const GROUPS = ["running", "idle", "down", "held"];
 const POLL_MS = 2000;
@@ -188,7 +188,11 @@ async function poll(force) {
     if (S.mon && S.mon.session && (force || fresh || !S.gen || (S.gen.generator && S.gen.generator.status === "running") || S.tick % 5 === 0)) {
       try { S.gen = await api("generator_status", { session: S.mon.session.simulation_id }); S.genErr = null; } catch (e) { S.gen = null; S.genErr = e.message; }
     }
-    if (!S.presets) S.presets = await api("generator_presets", {});
+    if (!S.presets) {
+      S.presets = await api("generator_presets", {});
+      if (S.genPreset === null) S.genPreset = S.presets.default || "good_day";  // standing default from the server
+      if (S.genSeed === null) S.genSeed = S.presets.default_seed ?? 1;         // and its seed (1)
+    }
     if (!S.options) S.options = await api("options", {});
     S.lastOk = new Date(); S.stale = false;
     if (S.err && S.err.startsWith("Read failed")) S.err = null;

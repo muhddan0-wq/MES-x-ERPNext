@@ -177,7 +177,7 @@ def preview(session=None, preset=None, seed=None, overrides=None, at_sim_seconds
 def _build(session, preset, seed, overrides, at_sim_seconds, *, check: bool) -> dict:
     try:
         params = gr.resolve_params(preset, overrides)
-        seed = cint(seed) if seed not in (None, "") else 1
+        seed = cint(seed) if seed not in (None, "") else gr.DEFAULT_SEED
     except gr.GeneratorError as e:
         _fail(str(e))
     row = machine._session_row(session, lock=False)

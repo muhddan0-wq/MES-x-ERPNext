@@ -93,6 +93,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 DEFAULT_PRESET = "good_day"
+DEFAULT_SEED = 1          # the seed used when none is given (console, CLI, API): good_day seed 1 is the standing default
 MAX_STEPS = 20000
 
 
@@ -183,7 +184,7 @@ def params_hash(params: dict) -> str:
 
 
 def presets() -> dict:
-    return {"default": DEFAULT_PRESET, "defaults": copy.deepcopy(DEFAULTS),
+    return {"default": DEFAULT_PRESET, "default_seed": DEFAULT_SEED, "defaults": copy.deepcopy(DEFAULTS),
             "presets": {k: {"description": v["description"], "params": resolve_params(k)} for k, v in PRESETS.items()}}
 
 
