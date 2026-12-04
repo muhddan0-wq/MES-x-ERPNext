@@ -1078,6 +1078,52 @@ def cmd_reset(args) -> None:
         for d in result["diffs"]:
             print("  " + d)
         raise SystemExit(2)
+    ensure_sim_employees()          # after the baseline check, so the check still matches the saved baseline
+
+
+# The sim's shop-floor staff: Voltra needs 20 active employees so concurrent operations can book one each.
+# Added after every reset (a reset restores the baseline, which does not carry them). Idempotent.
+SIM_EMPLOYEE_TARGET = 20
+SIM_EMPLOYEE_COMPANY = "Voltra Power Tools Sdn Bhd"
+SIM_EMPLOYEE_NAMES = [("Hafiz", "Rahman", "Male"), ("Aina", "Sofea", "Female"), ("Kevin", "Ong", "Male"),
+                      ("Priya", "Devi", "Female"), ("Zul", "Amir", "Male"), ("Mei Fen", "Lee", "Female"),
+                      ("Ravi", "Shankar", "Male"), ("Nor", "Hidayah", "Female"), ("Daniel", "Yap", "Male"),
+                      ("Siti", "Zulaikha", "Female")]
+SIM_EMPLOYEE_SCRIPT = f'''
+import frappe
+COMPANY = {SIM_EMPLOYEE_COMPANY!r}
+TARGET = {SIM_EMPLOYEE_TARGET}
+NEW = {SIM_EMPLOYEE_NAMES!r}
+frappe.init(site="{SITE}")
+frappe.connect()
+frappe.set_user("Administrator")
+have = frappe.db.count("Employee", {{"company": COMPANY, "status": "Active"}})
+added = 0
+for f, l, g in NEW:
+    if have + added >= TARGET:
+        break
+    if frappe.db.exists("Employee", {{"first_name": f, "last_name": l, "company": COMPANY}}):
+        continue
+    frappe.get_doc({{"doctype": "Employee", "first_name": f, "last_name": l, "gender": g,
+                    "date_of_birth": "1992-05-14", "date_of_joining": "2024-01-02",
+                    "company": COMPANY, "status": "Active"}}).insert(ignore_permissions=True)
+    added += 1
+frappe.db.commit()
+print("sim employees:", have, "->", have + added, "active")
+'''
+
+
+def ensure_sim_employees() -> None:
+    """Top the Voltra employee pool up to SIM_EMPLOYEE_TARGET on the sim site. Runs inside the bench container."""
+    r = subprocess.run(["docker", "exec", "-i", SIM_BENCH_CONTAINER, "sh", "-c",
+                        f"cd {BENCH}/sites && ../env/bin/python -"],
+                       input=SIM_EMPLOYEE_SCRIPT.encode(), capture_output=True)
+    out = (r.stdout.decode(errors="replace") + r.stderr.decode(errors="replace")).strip().splitlines()
+    msg = [line for line in out if "sim employees:" in line]
+    if r.returncode or not msg:
+        log("WARNING: could not top up the sim employees: " + " | ".join(out[-3:]))
+    else:
+        log(msg[-1])
 
 
 def cmd_fingerprint(args) -> None:
