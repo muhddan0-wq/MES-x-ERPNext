@@ -2,7 +2,8 @@
 
 How to run a simulated production day from the sim console, and see its OEE in the MES.
 The background is in the [simulator guide](SIMULATOR-GUIDE.md); every control, option and limit is in the
-[full reference](SIM-CONSOLE-REFERENCE.md).
+[full reference](SIM-CONSOLE-REFERENCE.md). For all addresses, start-up after a reboot and shutdown on one page,
+see the [V2 simulation guide](V2-SIMULATION-GUIDE.md).
 
 | What | Where |
 |---|---|
