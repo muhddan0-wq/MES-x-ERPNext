@@ -82,12 +82,9 @@ APPS_RETIRED = ["dsh_bridge"]          # the DSH assistant (DSH Assistant page +
 HOST_REPO_APPS = {"barcode_shrdc": "barcode-shrdc-v16-fixed", "item_tracking": "item_tracking",
                   "metabase_integration": "metabase_integration", "my_invois": "my_invois"}
 LAYER_ONLY_APPS = ["chat_widget"]
-LAYER_SITE_PACKAGES = [
-    "chat_widget-0.0.1.dist-info",
-    "facturx", "factur_x-3.16.dist-info", "drafthorse", "drafthorse-2025.2.0.dist-info",
-    "saxonche-12.10.1.dist-info", "saxonche.cpython-314-x86_64-linux-gnu.so", "saxonche.libs",
-    "saxonc", "cpp",
-]
+# Packages the live container gained after its image was built. Empty since 2026-12-07: the base is now
+# comp_demo-bench:v16.61-live, which already ships facturx, drafthorse, saxonche and chat_widget (as a .pth).
+LAYER_SITE_PACKAGES: list[str] = []
 BENCH = "/home/frappe/frappe-bench"
 SITE_PACKAGES = f"{BENCH}/env/lib/python3.14/site-packages"
 MES_SRC = LIVE_FOLDER / "erpnext-copilot" / "mes"
@@ -626,6 +623,8 @@ def cmd_build_context(args) -> None:
         log(f"copied host repo {repo} -> apps/{app}")
     for src, names, dest in ((f"{BENCH}/apps", LAYER_ONLY_APPS, ctx / "apps"),
                              (SITE_PACKAGES, LAYER_SITE_PACKAGES, ctx / "site-packages")):
+        if not names:
+            continue
         tmp = ctx / "_layer.tar"
         live_stream(LIVE_BENCH_CONTAINER,
                     f"tar -cf - --exclude=__pycache__ -C {src} " + " ".join(names), tmp)
