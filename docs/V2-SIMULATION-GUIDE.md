@@ -142,8 +142,22 @@ python sim/simsession.py generator
 python sim/simsession.py reset --stop-active
 ```
 
-This puts the sim back to the baseline. **Every session and every document made since is deleted.** Run one reset at
-a time. **Reset sim** in the console does the same.
+This puts the sim back to the baseline. **Every session and every document made since is deleted.** It takes about
+1.5 minutes. Run one reset at a time.
+
+**Reset sim** in the console only *asks* for a reset: the session goes to RESETTING and waits until a watcher on this
+computer carries it out. If no watcher is running, it waits forever. Either keep one open in its own terminal before
+you press Reset sim:
+
+```powershell
+python sim/simsession.py reset-watch
+```
+
+or, after pressing it, carry out the waiting reset once:
+
+```powershell
+python sim/simsession.py reset-watch --once
+```
 
 ---
 
@@ -170,6 +184,7 @@ All three keep their data (volumes are never removed). Start again with section 
 | http://localhost:8010 does not load | `python sim/erpsim.py up` (common after a reboot, see section 2) |
 | Console **Runner** line says "failing" or "silent" | `python sim/erpsim.py runner-status`; if the db was down, `up` fixes it |
 | Console sends you to a login page | Sign in as `Administrator` with `ERPSIM_ADMIN_PASSWORD` |
+| Reset sim never finishes (session stuck in RESETTING) | No reset watcher is running: `python sim/simsession.py reset-watch --once` (section 5) |
 | "Speed … refused: QueryDeadlockError" | The click met another write. Nothing changed: press it again |
 | No Work Orders to tick in **New session** | They were all used. Reset (section 5) |
 | MES Plant Dashboard empty or "OEE engine not reachable" | Check you are on **8082**; then `python sim/erpsim.py mes-verify` |
