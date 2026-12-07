@@ -3,8 +3,13 @@
 The sim console's OEE (Phase 9) treats SETUP up to the setup allowance (30 min) as planned. The MES's OEE (mes_oee on
 this site) sees a setup only as the Downtime Entry the machine engine writes ("Excessive machine set up time", Phase
 10), so an OEE Downtime Rule with the same allowance makes the two agree. The sim's other planned states (IDLE before
-the first job, IDLE/no_work, OFFLINE) write no Downtime Entry, so no rule can mirror them; the differences are listed
-in docs/SIMULATOR-PROGRESS.md (Phase 11).
+the first job, IDLE/no_work, OFFLINE) write no Downtime Entry before 2026-12-07; the differences are listed in
+docs/SIMULATOR-PROGRESS.md (Phase 11).
+
+Since 2026-12-07 (owner choice "Sim writes idle downtime") they do: the machine engine writes a Downtime Entry with stop
+reason "No work scheduled" (IDLE before the first job, back-dated to the shift start; IDLE/no_work) or "Machine not
+scheduled" (OFFLINE). ERPNext's stop_reason Select lacks both, so `ensure_stop_reasons` adds them on this site through a
+Property Setter, and RULES marks both planned with no time limit, like the sim console.
 
 Run on the sim only:  bench --site sim.localhost execute erpsim_session.mes_oee_setup.ensure_rules
 """
@@ -13,19 +18,40 @@ from __future__ import annotations
 
 import frappe
 
+from . import machine_state as ms
 from .guard import assert_simulation_site
 
 SETUP_REASON = "Excessive machine set up time"
 RULES = [
     {"reason": SETUP_REASON, "planned": 1, "max_planned_minutes": 30, "category": "Changeover"},
+    {"reason": ms.NO_WORK_REASON, "planned": 1, "max_planned_minutes": 0, "category": "No Work"},
+    {"reason": ms.NOT_SCHEDULED_REASON, "planned": 1, "max_planned_minutes": 0, "category": "No Work"},
 ]
+
+
+def ensure_stop_reasons() -> str:
+    """Add the sim's planned-idle stop reasons to Downtime Entry.stop_reason (a Property Setter on this site only;
+    ERPNext's own options are kept, in their order). Sim only; idempotent."""
+    assert_simulation_site()
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+    field = frappe.get_meta("Downtime Entry").get_field("stop_reason")
+    have = [o for o in (field.options or "").split("\n") if o.strip()]
+    missing = [r for r in ms.PLANNED_STOP_REASONS if r not in have]
+    if not missing:
+        return "ok stop reasons"
+    make_property_setter("Downtime Entry", "stop_reason", "options", "\n".join(have + missing), "Text",
+                         validate_fields_for_doctype=False)
+    frappe.clear_cache(doctype="Downtime Entry")
+    return f"added stop reasons {missing}"
 
 
 def ensure_rules() -> list[str]:
     assert_simulation_site()
+    out = [ensure_stop_reasons()]                         # the sim writes them even without mes_oee
     if not frappe.db.exists("DocType", "OEE Downtime Rule"):
+        frappe.db.commit()
         frappe.throw("mes_oee is not installed on this site (no OEE Downtime Rule DocType)")
-    out = []
     for rule in RULES:
         name = frappe.db.get_value("OEE Downtime Rule", {"reason": rule["reason"]})
         if name:

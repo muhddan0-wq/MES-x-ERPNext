@@ -1858,3 +1858,49 @@ Evidence is in `F:\ERPsessions\erpsim\evidence\`. Every live test ends in a rese
 - console_check.js does not cover the Generator card. The one-off check above should become part of it.
 - Still open from Phase 11: hourly planned allowance per occurrence; lunch-break running counts as break;
   "Today" follows the browser's date; STARVED / BLOCKED map to ERPNext "Other".
+
+## 2026-12-07: planned idle written as Downtime Entries (MES OEE = sim console OEE)
+
+**Why.** The MES page on 8082 and the sim console showed different OEE for the same run. The cause was not the time
+speed (mes_oee already follows the sim clock, `erpsim_session.clock.sim_now`), but the time base: mes_oee counted the
+shift before the session and the sim's planned idle (before the first job, no work, OFFLINE) as "No job card running",
+an unplanned loss (see "MES OEE vs the sim console OEE" in Phase 11). Owner choice: the sim writes that idle time as
+Downtime Entries (rather than a sim-only window in mes_oee), so mes_oee stays unchanged.
+
+**What changed.**
+- `machine_state.stop_reason_for`: IDLE/session_start and IDLE/no_work → "No work scheduled"; OFFLINE → "Machine not
+  scheduled" (`PLANNED_STOP_REASONS`). IDLE/job_complete stays unrecorded (a loss on both sides).
+- `machine.open_initial_entries` (called by `session.start`): an open "No work scheduled" entry per machine from
+  `planned_idle_start` = the shift start of that day, never before a Job Card time log or Downtime Entry already on the
+  machine (a planned entry over recorded running time would win in mes_oee). The machine's first transition, or the
+  session stop, completes it (`ms.initial_opener` is its key).
+- `write_stop_entry` keeps an open entry's own start; `reason_available` skips the two new reasons, with a warning, on
+  a site that lacks them, so a transition never fails for it.
+- `mes_oee_setup.ensure_rules` → `ensure_stop_reasons` (Property Setter adding the two options to Downtime
+  Entry.stop_reason) and two planned OEE Downtime Rules with no time cap.
+- Live tests (`simsession.py`): the job-stop counts leave planned-idle entries out; the steady run checks they exist;
+  the Phase 11 relation becomes MES planned downtime = sim planned setup + planned idle, and "No job card running" =
+  shift outside the session + the sim's unplanned idle.
+
+**Tests.** Sim unit tests 189/189 (new `test_planned_idle_mapping`).
+
+**Applied on the sim (2026-12-07, owner: "Apply and test").** The running session SIM-20261207-121611-7133BA was reset
+away (owner agreed). `erpsim.py build` + `up`, then `simsession.py install`. The first install failed: OEE Downtime Rule
+categories are a fixed list, so the two rules use "No Work". Then `erpsim.py snapshot`: new baseline digest
+`7fa919d3cf61d9a6` (it carries the Property Setter and the two rules); the old baseline files are kept in
+`F:\ERPsessions\erpsim\baseline-pre-20261207\`. A reset after the snapshot matched it.
+- `mes-oee-test`: first run 18/24. The 6 failures were my expected relation: the test pauses the run and reads the
+  past day, so each machine's last planned-idle entry is still open and covers the rest of the shift (planned on the
+  MES). The check now allows that and also checks planned production time and Availability against the console.
+  **Run 2: 27/27**; Availability equal on every machine (P1-FAL-01 0.739, P1-PCK-01 0.691, P1-TST-01 1.000; before:
+  0.183 / 0.030 / 0.041). Evidence `phase11-mes-oee-test-20261207-141946.json`.
+- `generator-test`: **38/38** (steady run: 0 job-stop entries, 7 planned-idle entries). Evidence
+  `phase10-generator-test-20261207-142418.json`.
+- The sim was left reset and IDLE. The other live suites (absorb, e2e, failure, mes-test, ...) were not re-run.
+
+### For the owner (pending)
+- A stopped session closes its planned-idle entries at the stop, so the rest of the shift after it is "No job card
+  running" on the MES; a paused one keeps them open (planned). Decide whether a stop should leave them planned.
+- The plant line still covers all 13 shop-floor workstations; machines outside the session stay "No job card running".
+- Back-dating to the shift start assumes the machine had no work before the session.
+- Nothing committed.

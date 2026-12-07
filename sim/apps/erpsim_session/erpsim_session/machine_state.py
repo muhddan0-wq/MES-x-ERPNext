@@ -387,6 +387,16 @@ STOP_STATE_REASON: dict[str, str] = {
 }
 OPERATOR_IDLE_CAUSES = frozenset({"operator_unavailable", "operator_break"})
 
+# Planned idle (owner choice 2026-12-07, "Sim writes idle downtime"): the time the sim plans out of OEE (IDLE before
+# the first job, IDLE/no_work, OFFLINE) is also written as a Downtime Entry, with a stop reason that mes_oee's OEE
+# Downtime Rules mark planned (mes_oee_setup). Without it, mes_oee counts that time as "No job card running", an
+# unplanned loss, and the MES availability is far below the sim console's. ERPNext's stop_reason Select has no such
+# option, so the sim site adds these two through a Property Setter (mes_oee_setup.ensure_stop_reasons). IDLE/
+# job_complete stays unrecorded: the sim counts it as an idle loss, as mes_oee does.
+NO_WORK_REASON = "No work scheduled"
+NOT_SCHEDULED_REASON = "Machine not scheduled"
+PLANNED_STOP_REASONS = (NO_WORK_REASON, NOT_SCHEDULED_REASON)
+
 
 def stop_reason_for(state: str | None, cause: str | None) -> str | None:
     """The Downtime Entry stop_reason for a non-breakdown stop segment, or None when the segment is not recorded."""
@@ -394,7 +404,16 @@ def stop_reason_for(state: str | None, cause: str | None) -> str | None:
         return STOP_STATE_REASON[state]
     if state == IDLE and cause in OPERATOR_IDLE_CAUSES:
         return "Machine operator errors"
+    if state == IDLE and cause in PLANNED_IDLE_CAUSES:
+        return NO_WORK_REASON
+    if state == OFFLINE:
+        return NOT_SCHEDULED_REASON
     return None
+
+
+def initial_opener(session: str, workstation: str) -> str:
+    """The `opened by` key of a machine's planned-idle Downtime Entry from session start (it has no machine event)."""
+    return f"{session}:{workstation}:{INITIAL_CAUSE}"
 
 
 def breakdown_closed(current: str, target: str) -> bool:

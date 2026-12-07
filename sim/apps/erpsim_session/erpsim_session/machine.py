@@ -34,7 +34,7 @@ import json
 import uuid
 
 import frappe
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import get_datetime, get_time, now_datetime
 
 from erpsim_session import machine_state as ms
 from erpsim_session import state_machine as sm
@@ -221,6 +221,24 @@ def _episode_start(session: str, ws: str):
 OPEN_NOTE = "OPEN: the stop is still going on; the simulator sets the end when it ends"
 
 
+def reason_available(reason: str | None) -> bool:
+    """True when `reason` is an option of Downtime Entry.stop_reason on this site. The planned-idle reasons
+    (ms.PLANNED_STOP_REASONS) exist only after mes_oee_setup.ensure_stop_reasons; until then they are skipped (with a
+    warning) rather than failing the machine transition."""
+    if reason not in ms.PLANNED_STOP_REASONS:
+        return True
+    options = frappe.get_meta(DOWNTIME_DT).get_field("stop_reason").options or ""
+    return reason in [o.strip() for o in options.split("\n")]
+
+
+def _skip_missing_reason(reason: str, ws: str, state: dict) -> None:
+    msg = (f"No planned-idle Downtime Entry ({reason}) for {ws}: the stop reason is not an option on this site; run "
+           "bench --site sim.localhost execute erpsim_session.mes_oee_setup.ensure_rules")
+    warnings = state.setdefault("warnings", [])
+    if msg not in warnings:
+        warnings.append(msg)
+
+
 def find_open_entry(ws: str, opened_by: str | None) -> str | None:
     """The open Downtime Entry (to_time empty) that the event `opened_by` wrote on `ws` (Phase 12)."""
     if not opened_by:
@@ -236,6 +254,9 @@ def open_stop_entry(session: str, ws: str, *, reason: str, label: str, start_sim
     """Phase 12: the Downtime Entry of a stop that starts now, open until the stop ends. Runs in the caller's
     transaction; None (and a warning) when no Employee can be the operator."""
     from erpsim_session import workflow
+    if not reason_available(reason):
+        _skip_missing_reason(reason, ws, state)
+        return None
     ctx = workflow.downtime_context(session, ws, state)
     if not ctx.get("operator"):
         state.setdefault("warnings", []).append(
@@ -306,6 +327,11 @@ def write_stop_entry(session: str, ws: str, *, state_name: str, cause: str, star
     from erpsim_session import workflow
     reason = ms.stop_reason_for(state_name, cause)
     open_name = find_open_entry(ws, opened_by) if reason else None
+    if open_name:                                           # its start may be earlier (planned idle from shift start)
+        start_sim_time = frappe.db.get_value(DOWNTIME_DT, open_name, "from_time") or start_sim_time
+    elif reason and not reason_available(reason):
+        _skip_missing_reason(reason, ws, state)
+        return None
     if not reason or not start_sim_time or get_datetime(end_sim_time) <= get_datetime(start_sim_time):
         if open_name:                                       # a zero-length stop leaves no entry (as before Phase 12)
             frappe.delete_doc(DOWNTIME_DT, open_name, ignore_permissions=True, force=True)
@@ -330,6 +356,52 @@ def write_stop_entry(session: str, ws: str, *, state_name: str, cause: str, star
                           "stop_reason": reason, "remarks": remarks})
     doc.insert()
     return doc.name
+
+
+def planned_idle_start(ws: str, sim_start) -> "dt.datetime":
+    """Where the planned-idle entry at session start begins: the start of that day's shift (the Workstation's
+    Working Hours, else OEE Settings' default shift), so the MES does not count the shift before the session as
+    "No job card running". Never before anything already recorded on the machine that day (a Job Card time log or a
+    Downtime Entry, open or closed): a planned entry over recorded running time would win over it in mes_oee."""
+    import datetime as dt
+    start = get_datetime(sim_start)
+    enabled = ", enabled" if frappe.db.has_column("Workstation Working Hour", "enabled") else ""
+    rows = frappe.db.sql(f"""SELECT start_time{enabled} FROM `tabWorkstation Working Hour`
+                             WHERE parenttype='Workstation' AND parent=%s""", ws, as_dict=True)
+    times = [r.start_time for r in rows if r.start_time is not None and r.get("enabled", 1) not in (0, "0")]
+    if not times and frappe.db.exists("DocType", "OEE Settings"):
+        default = frappe.db.get_single_value("OEE Settings", "default_shift_start")
+        times = [default] if default else []
+    if not times:
+        return start
+    shift = dt.datetime.combine(start.date(), min(get_time(t) for t in times))
+    if shift >= start:
+        return start
+    p = {"ws": ws, "lo": shift, "start": start}
+    floor = frappe.db.sql("""SELECT MAX(COALESCE(tl.to_time, %(start)s)) FROM `tabJob Card Time Log` tl
+                             JOIN `tabJob Card` jc ON jc.name = tl.parent
+                             WHERE jc.workstation=%(ws)s AND jc.docstatus < 2 AND tl.from_time < %(start)s
+                               AND COALESCE(tl.to_time, %(start)s) > %(lo)s""", p)[0][0]
+    floor2 = frappe.db.sql(f"""SELECT MAX(COALESCE(to_time, %(start)s)) FROM `tab{DOWNTIME_DT}`
+                               WHERE workstation=%(ws)s AND docstatus < 2 AND from_time < %(start)s
+                                 AND COALESCE(to_time, %(start)s) > %(lo)s""", p)[0][0]
+    return min(start, max([shift] + [get_datetime(f) for f in (floor, floor2) if f]))
+
+
+def open_initial_entries(session: str, state: dict, sim_start) -> list[str]:
+    """At session start: every machine is IDLE before its first job, which the sim plans out of OEE. Open its
+    planned-idle Downtime Entry (closed by the machine's first transition, or when the session stops). Runs in the
+    caller's transaction; a machine with no Employee or no stop-reason option gets a warning instead."""
+    out = []
+    for e in state.get("workstations") or []:
+        ws = e["workstation"]
+        name = open_stop_entry(session, ws, reason=ms.NO_WORK_REASON,
+                               label=f"{ms.INITIAL_STATE} / {ms.CAUSE_LABELS.get(ms.INITIAL_CAUSE, ms.INITIAL_CAUSE)}",
+                               start_sim_time=planned_idle_start(ws, sim_start),
+                               opened_by=ms.initial_opener(session, ws), state=state)
+        if name:
+            out.append(name)
+    return out
 
 
 # --------------------------------------------------------------------------------------------------
@@ -450,6 +522,11 @@ def _transition(session: str, workstation: str, to_state: str, cause: str, *, ev
                                         start_sim_time=last_ws.sim_time, end_sim_time=sim_dt,
                                         opened_by=last_ws.event_id, closing_event_id=eid, closing_cause=cause,
                                         state=state)
+        elif not last_ws and row.get("sim_start_time"):      # planned idle since session start (no event yet)
+            downtime = write_stop_entry(session, ws, state_name=ms.INITIAL_STATE, cause=ms.INITIAL_CAUSE,
+                                        start_sim_time=row.sim_start_time, end_sim_time=sim_dt,
+                                        opened_by=ms.initial_opener(session, ws), closing_event_id=eid,
+                                        closing_cause=cause, state=state)
         opened = None                                       # Phase 12: the next stop's entry, open from now
         if to_state == ms.DOWN and current not in ms.BREAKDOWN_STATES:
             opened = open_stop_entry(session, ws, reason=ms.downtime_stop_reason(cause),

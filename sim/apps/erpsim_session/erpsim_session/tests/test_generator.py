@@ -287,7 +287,8 @@ class SpeedGuard(unittest.TestCase):
 
 
 class StopDowntimeEntries(unittest.TestCase):
-    """Phase 10 owner decision: every stop of a running job gets a Downtime Entry with a mapped stop reason."""
+    """Phase 10 owner decision: every stop of a running job gets a Downtime Entry with a mapped stop reason; since
+    2026-12-07 planned idle (before the first job, no_work, OFFLINE) gets one too."""
 
     def test_mapping(self):
         self.assertEqual(ms.stop_reason_for("SETUP", "changeover"), "Excessive machine set up time")
@@ -297,14 +298,31 @@ class StopDowntimeEntries(unittest.TestCase):
         self.assertEqual(ms.stop_reason_for("BLOCKED", "downstream_full"), "Other")
         self.assertEqual(ms.stop_reason_for("IDLE", "operator_unavailable"), "Machine operator errors")
         self.assertEqual(ms.stop_reason_for("IDLE", "operator_break"), "Machine operator errors")
-        for state, cause in (("IDLE", "session_start"), ("IDLE", "no_work"), ("IDLE", "job_complete"),
-                             ("OFFLINE", "shift_end"), ("RUNNING", "production_start"), ("DOWN", "major_breakdown"),
+        for state, cause in (("IDLE", "job_complete"), ("RUNNING", "production_start"), ("DOWN", "major_breakdown"),
                              ("REPAIRING", "repair_started")):
             self.assertIsNone(ms.stop_reason_for(state, cause), (state, cause))
+
+    def test_planned_idle_mapping(self):
+        """2026-12-07: the time the sim plans out of OEE is written too, with a reason mes_oee marks planned."""
+        self.assertEqual(ms.stop_reason_for("IDLE", "session_start"), ms.NO_WORK_REASON)
+        self.assertEqual(ms.stop_reason_for("IDLE", "no_work"), ms.NO_WORK_REASON)
+        for cause in ms.entry_causes("OFFLINE"):
+            self.assertEqual(ms.stop_reason_for("OFFLINE", cause), ms.NOT_SCHEDULED_REASON, cause)
+        # every reason the sim console plans (except SETUP, which has its own capped rule) gets a planned-idle reason
+        for rule in ms.oee_downtime_rules():
+            state, cause = rule["reason"].split("/", 1)
+            if rule["planned"] and state != "SETUP":
+                self.assertIn(ms.stop_reason_for(state, cause), ms.PLANNED_STOP_REASONS, rule["reason"])
+            if not rule["planned"]:
+                self.assertNotIn(ms.stop_reason_for(state, cause), ms.PLANNED_STOP_REASONS, rule["reason"])
+        self.assertEqual(ms.initial_opener("SIM-1", "M1"), "SIM-1:M1:session_start")
 
     def test_every_reason_is_an_erpnext_option(self):
         for r in (*ms.STOP_STATE_REASON.values(), "Machine operator errors"):
             self.assertIn(r, ms.DOWNTIME_STOP_REASONS)
+        # the planned-idle reasons are not ERPNext's: the sim site adds them (mes_oee_setup.ensure_stop_reasons)
+        for r in ms.PLANNED_STOP_REASONS:
+            self.assertNotIn(r, ms.DOWNTIME_STOP_REASONS)
 
 
 if __name__ == "__main__":

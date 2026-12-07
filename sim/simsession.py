@@ -125,6 +125,10 @@ import oee_scenario  # noqa: E402  (Phase 9: deterministic OEE scenario)
 API = "/api/method/erpsim_session.api."
 JOURNAL = E.EVIDENCE_DIR / "session-journal.jsonl"
 ACTIVE = ("STARTING", "RUNNING", "PAUSED", "STOPPING", "RESETTING")
+# Planned-idle Downtime Entries (2026-12-07; erpsim_session.machine_state.PLANNED_STOP_REASONS): written for the time
+# the sim plans out of OEE. Checks about the stops of a job leave them out.
+PLANNED_STOP_REASONS = ["No work scheduled", "Machine not scheduled"]
+NOT_PLANNED = ["stop_reason", "not in", PLANNED_STOP_REASONS]
 SIM_DOCTYPES = ("Simulation Session", "Simulation Session Workstation", "Simulation Session Work Order",
                 "Simulation Session Transition", "Simulation Machine Event", "Simulation Workflow Event")
 
@@ -2645,9 +2649,14 @@ def _cmd_generator_test(args) -> None:
         idle_end = [m for m in mh if m[2] == "IDLE" and m[1] == "RUNNING"]
         record("machines with no more work end IDLE/no_work (planned, not a loss)",
                idle_end and all(m[3] == "no_work" for m in idle_end), ends=idle_end)
-        q0 = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"]]))
+        q0 = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"], NOT_PLANNED]))
         n_dt = len(rest("GET", f"/api/resource/Downtime Entry?filters={q0}&limit_page_length=500")["data"])
-        record("no losses: no Downtime Entry in ERPNext", n_dt == 0, downtime_entries=n_dt)
+        record("no losses: no Downtime Entry in ERPNext (planned idle aside)", n_dt == 0, downtime_entries=n_dt)
+        q0 = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"],
+                                            ["stop_reason", "in", PLANNED_STOP_REASONS]]))
+        n_pl = len(rest("GET", f"/api/resource/Downtime Entry?filters={q0}&limit_page_length=500")["data"])
+        record("planned idle (before the first job, no work) is recorded as planned-idle Downtime Entries", n_pl > 0,
+               planned_idle_entries=n_pl)
         erp_checks(sid, wo, g, o, "steady")
         ev["runs"]["steady"] = {"session": sid, "generator": g["generator"], "oee": oee_core(o)}
         print_oee(o)
@@ -2689,7 +2698,7 @@ def _cmd_generator_test(args) -> None:
         record("units and rejects in the OEE equal the plan", tot == s1["units"] and rej == s1["rejected"],
                oee_units=tot, oee_rejected=rej, plan=s1)
         mh1, wh1 = history(sid)
-        q = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"]]))
+        q = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"], NOT_PLANNED]))
         dts = rest("GET", f"/api/resource/Downtime Entry?filters={q}&limit_page_length=500&fields="
                    + urllib.parse.quote('["name","stop_reason","from_time","to_time"]'))["data"]
         by_reason = {}
@@ -2784,8 +2793,9 @@ def _last_workday(today: dt.date) -> dt.date:
 
 def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict, list]:
     """One machine: the MES figure (mes_oee_board on the sim) against the sim console's (api.oee), with every
-    difference explained (Phase 11): running time, good units, stop reason groups and planned setup are equal; the MES
-    'No job card running' is the shift time outside the session plus the sim's planned idle; the MES total units are the
+    difference explained (Phase 11): running time, good units and stop reason groups are equal; since 2026-12-07 the sim
+    writes planned-idle Downtime Entries, so the MES planned downtime = the sim's planned setup + planned idle, and the MES
+    'No job card running' is the shift time outside the session plus the sim's unplanned idle; the MES total units are the
     Work Order qty (ERPNext process loss carries upstream scrap), so Performance = sim x (WO qty / units made) and
     Quality = good / WO qty. Returns (comparison, [(label, ok, detail)])."""
     def near(a, b, tol):
@@ -2808,7 +2818,11 @@ def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict,
             mes_groups[grp] = mes_groups.get(grp, 0) + v
     shift_s = m["all_time_s"] - m["planned_break_s"]
     no_jc = m["loss_by_reason_s"].get("No job card running", 0.0)
-    expect_no_jc = (shift_s - sb["all_time_s"]) + sim_planned_idle + sim_unplanned_idle
+    # The shift after the session: planned on the MES when the machine's last planned-idle Downtime Entry is still open
+    # (a paused session), else "No job card running" (a stopped session closes the entry at the stop).
+    tail = shift_s - sb["all_time_s"]
+    tail_planned = tail if abs(m["planned_downtime_s"] - (sim_planned_setup + sim_planned_idle + tail)) <= 3 else 0.0
+    expect_no_jc = (tail - tail_planned) + sim_unplanned_idle
     sim_total, sim_good = st["total_units"], st["good_units"]
     p_expect = st["performance"] * wo_qty / sim_total if sim_total else None
     comp = {"sim": {k: st.get(k) for k in MES_OEE_KEYS}, "mes": {k: m.get(k) for k in MES_OEE_KEYS},
@@ -2824,10 +2838,20 @@ def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict,
         (f"{n}: every stop reason group equal (breakdown, setup over allowance, holds, operator, starved)",
          set(sim_groups) == set(mes_groups) and all(near(sim_groups[k], mes_groups[k], 2) for k in sim_groups),
          {"sim": sim_groups, "mes": mes_groups}),
-        (f"{n}: planned setup equal (OEE Downtime Rule 30 min = the sim's setup allowance)",
-         near(m["planned_downtime_s"], sim_planned_setup, 2), {"mes": m["planned_downtime_s"], "sim": sim_planned_setup}),
-        (f"{n}: MES 'No job card running' = shift time outside the session + the sim's planned idle",
+        (f"{n}: planned downtime equal: setup (OEE Downtime Rule 30 min = the sim's setup allowance) + planned idle "
+         "(planned-idle Downtime Entries)",
+         near(m["planned_downtime_s"], sim_planned_setup + sim_planned_idle + tail_planned, 3),
+         {"mes": m["planned_downtime_s"], "sim_setup": sim_planned_setup, "sim_idle": sim_planned_idle,
+          "shift_after_session_planned": tail_planned}),
+        (f"{n}: MES 'No job card running' = the shift after the session (unless still planned idle) + the sim's "
+         "unplanned idle",
          near(no_jc, expect_no_jc, 3), {"mes": no_jc, "explained": expect_no_jc}),
+        (f"{n}: planned production time and Availability equal the sim console's (when the shift after the session is "
+         "still planned idle)",
+         not tail_planned or (near(m["planned_production_time_s"], st["planned_production_time_s"], 3)
+                              and near(m["availability"], st["availability"], 1e-3)),
+         {"mes": [m["planned_production_time_s"], m["availability"]],
+          "sim": [st["planned_production_time_s"], st["availability"]]}),
         (f"{n}: Performance = sim x (WO qty / units the machine made); Quality = good / WO qty",
          near(m["performance"], p_expect, 1e-6) and near(m["quality"], sim_good / wo_qty, 1e-9),
          {"mes": [m["performance"], m["quality"]], "sim": [st["performance"], st["quality"]]}),
@@ -2845,7 +2869,7 @@ def _cmd_mes_oee_test(args) -> None:
     A generated run (breakdown_prone, seed 3) is placed in the last working day's 08:00-12:00 shift block. Checks that
     the dashboard endpoint equals get_oee, that running time, units, ideal time, every stop reason and the planned setup
     agree machine by machine, and that the Availability difference is exactly the explained part (shift time outside the
-    session + the sim's planned idle). Optionally renders the real sim MES page (sim/tools/mes_dashboard_check.js).
+    session + the sim's unplanned idle; planned idle is planned on both since 2026-12-07). Optionally renders the real sim MES page (sim/tools/mes_dashboard_check.js).
     Ends with a guarded reset and checks the sim MES still works after it. Needs an idle sim."""
     results, t_start = [], time.time()
     ev = {"started_at": dt.datetime.now().isoformat(timespec="seconds"), "steps": results}
@@ -3423,7 +3447,7 @@ def cmd_absorb_test(args) -> None:
                    "100 % when the person went faster than the ideal cycle time, never capped)",
                    st[ws2]["total_units"] == ops[0]["input"] - 1, total=st[ws2]["total_units"],
                    performance=st[ws2]["performance"])
-        q = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"]]))
+        q = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"], NOT_PLANNED]))
         dts = rest("GET", f"/api/resource/Downtime Entry?filters={q}&limit_page_length=500&fields="
                    + urllib.parse.quote('["name","stop_reason","to_time"]'))["data"]
         byr = {}
@@ -4074,7 +4098,7 @@ def cmd_failure_test(args) -> None:
         record(A_INT, "event counter consistent; api.oee reconciliation passes (buckets, units vs ERPNext)",
                wst["counts_consistent"] and o["reconciliation"]["buckets"] is True
                and o["reconciliation"]["units_vs_erpnext"]["match"] is True)
-        q = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"], ["to_time", "is", "not set"]]))
+        q = urllib.parse.quote(json.dumps([["remarks", "like", f"%{sid}%"], ["to_time", "is", "not set"], NOT_PLANNED]))
         open_des = rest("GET", f"/api/resource/Downtime Entry?filters={q}&fields=" + urllib.parse.quote('["name"]'))["data"]
         record(A_INT, "no Downtime Entry left open after the outages", not open_des, open=open_des)
 

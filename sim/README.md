@@ -380,6 +380,12 @@ repeatably (`erpsim_session/generator_rules.py` is the pure planner, `generator.
 - **Downtime Entries for every stop (owner decision):** each setup, starved, blocked, quality-hold or operator-delay
   segment writes a standard ERPNext Downtime Entry (since Phase 12 opened when the stop starts, completed when it ends), from any source, in addition to the breakdown
   entries. That way the MES's mes_oee, which reads only ERPNext documents, can explain the stop.
+- **Planned-idle Downtime Entries (2026-12-07):** the time the sim console plans out of OEE is written too: IDLE
+  before the first job and IDLE/no_work as "No work scheduled", OFFLINE as "Machine not scheduled". The session-start
+  entry is back-dated to the shift start (Workstation Working Hours, else OEE Settings' default shift) unless the
+  machine already recorded something that day. `mes_oee_setup.ensure_rules` adds both reasons to ERPNext's stop_reason
+  (Property Setter, sim only) and two planned OEE Downtime Rules, so the MES availability matches the console's
+  instead of counting that time as "No job card running". Without the setup the sim skips these entries with a warning.
 - **Live test:** `python sim/simsession.py generator-test` (steady run: P = speed factor; speed guard; concurrent and
   retried ticks; seeded loss runs repeated across a reset with identical events and OEE; ERPNext documents; ends
   with a reset).

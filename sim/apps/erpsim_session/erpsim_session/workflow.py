@@ -724,7 +724,8 @@ def close_at_stop(session: str, state: dict, sim_dt, why: str) -> dict:
             def stop_entry(e=e):                     # Phase 10: an open setup / hold / shortage / operator delay
                 name = machine.write_stop_entry(
                     session, e["workstation"], state_name=e["machine_state"], cause=e["cause"],
-                    start_sim_time=e["since_sim_time"], end_sim_time=sim_dt, opened_by=e.get("last_event_id"),
+                    start_sim_time=e["since_sim_time"], end_sim_time=sim_dt,
+                    opened_by=e.get("last_event_id") or ms.initial_opener(session, e["workstation"]),
                     closing_event_id=None, closing_cause=None, state=state, why=f"closed when the session {why}")
                 if name:
                     done["downtime_entries"].append(name)
