@@ -22,6 +22,8 @@ services:
       - appsmith_stacks:/appsmith-stacks
     environment:
       APPSMITH_DISABLE_TELEMETRY: "true"
+      # The instance address. Needed to add users to the MES workspace (setup's account sync uses invites).
+      APPSMITH_BASE_URL: ${APPSMITH_PUBLIC_URL:-http://localhost:${MES_PORT:-8081}}
     # ERPNext on this computer is reached as host.docker.internal. Pinned to an IPv4 address because
     # AppSmith refuses a datasource host when any address it resolves to is blocked, and Docker Desktop
     # also answers with an IPv6 one. start.ps1/start.sh set HOST_GATEWAY_IP for the Docker in use.

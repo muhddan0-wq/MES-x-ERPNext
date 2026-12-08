@@ -25,13 +25,20 @@ All commands run in PowerShell from the repository root (`MES-x-ERPNext`).
 | Sim Downtime Entries | http://localhost:8010/app/downtime-entry | same |
 | **Sim MES** (AppSmith, Plant Dashboard with sim OEE) | http://localhost:8082 | `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` |
 
+**One account per person.** ERPNext holds the users and their roles, and the MES login is the same email and
+password. The sim admin `sim.supervisor@example.com` (`MES_ADMIN_PASSWORD`) has every ERPNext role and is the
+MES admin, so it signs in to the sim ERPNext desk and the sim MES alike. The sample users
+`mes.operator@example.com`, `mes.supervisor@example.com` and `mes.maintenance@example.com` share
+`MES_SAMPLE_PASSWORD`, and their ERPNext role decides what each can do in the MES. A reset restores ERPNext's
+baseline and then puts these accounts back. To do that by hand: `python sim/erpsim.py mes-accounts`.
+
 `http://sim.localhost:8010` works as well as `http://localhost:8010`. Every sim desk page has a red
 **SIMULATION ENVIRONMENT** banner.
 
 Passwords are kept outside git:
 
 - Sim Administrator: `F:\ERPsessions\erpsim\secrets\erpsim.env` → `ERPSIM_ADMIN_PASSWORD`
-- Sim MES login: `F:\ERPsessions\erpsim\mesbox\mesbox-sim.env` → `MES_ADMIN_EMAIL`, `MES_ADMIN_PASSWORD`
+- Sim admin and MES logins: `F:\ERPsessions\erpsim\mesbox\mesbox-sim.env` → `MES_ADMIN_EMAIL`, `MES_ADMIN_PASSWORD`, `MES_SAMPLE_PASSWORD`
 - Sim API key (for scripts): `F:\ERPsessions\erpsim\secrets\sim-api.env`
 
 ### Live (the simulator never writes here)

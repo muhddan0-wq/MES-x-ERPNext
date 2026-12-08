@@ -1078,6 +1078,7 @@ def cmd_reset(args) -> None:
             print("  " + d)
         raise SystemExit(2)
     ensure_sim_employees()          # after the baseline check, so the check still matches the saved baseline
+    ensure_sim_accounts()
 
 
 # The sim's shop-floor staff: Voltra needs 20 active employees so concurrent operations can book one each.
@@ -1123,6 +1124,33 @@ def ensure_sim_employees() -> None:
         log("WARNING: could not top up the sim employees: " + " | ".join(out[-3:]))
     else:
         log(msg[-1])
+
+
+def ensure_sim_accounts() -> None:
+    """One login for the sim ERPNext and the sim MES: the admin (every role, same password) and the sample users.
+    A reset restores ERPNext's baseline, which does not carry them; the MES (AppSmith) keeps its own. Idempotent."""
+    if not MES_ENV.exists():
+        return
+    env = load_env(MES_ENV)
+    guard_mes_env(env)
+    try:
+        urllib.request.urlopen(f"{MES_URL}/api/v1/health", timeout=10)
+    except Exception:
+        log("sim MES is not running; accounts not synced (run: python sim/erpsim.py mes-accounts)")
+        return
+    r = subprocess.run([sys.executable, str(REPO / "box" / "setup" / "mesbox.py"), "accounts"],
+                       env={**os.environ, **env, "MESBOX_STATE_DIR": str(MES_HOME / "host-state")},
+                       capture_output=True, text=True)
+    out = (r.stdout + r.stderr).strip().splitlines()
+    if r.returncode:
+        log("WARNING: could not sync the sim accounts: " + " | ".join(out[-3:]))
+    else:
+        log("sim accounts: " + ("; ".join(x for x in out if x.startswith(("added", "upd", "WARN"))) or "in step"))
+
+
+def cmd_mes_accounts(args) -> None:
+    guard_all(need_running=True)
+    ensure_sim_accounts()
 
 
 def cmd_fingerprint(args) -> None:
@@ -1336,6 +1364,7 @@ def main() -> None:
     sub.add_parser("mes-up", help="start the sim MES AppSmith on 8082").set_defaults(fn=cmd_mes_up)
     sub.add_parser("mes-check", help="mesbox check against the sim (read-only)").set_defaults(fn=cmd_mes_check)
     sub.add_parser("mes-setup", help="mesbox setup against the sim, then verify").set_defaults(fn=cmd_mes_setup)
+    sub.add_parser("mes-accounts", help="one login for sim ERPNext and the sim MES (admin + sample users)").set_defaults(fn=cmd_mes_accounts)
     sub.add_parser("mes-verify", help="read-only: sim MES points at 8010, nothing at 8000").set_defaults(fn=cmd_mes_verify)
     sub.add_parser("mes-status").set_defaults(fn=cmd_mes_status)
     sub.add_parser("mes-down", help="stop the sim MES (volumes kept)").set_defaults(fn=cmd_mes_down)

@@ -3,6 +3,7 @@
 
     python mesbox.py setup   check the site, install the MES server side, import and wire the AppSmith app
     python mesbox.py check   read-only: what the site has and what is missing (no writes anywhere)
+    python mesbox.py accounts  only make the ERPNext and MES logins agree (admin + sample users)
 
 Configuration comes from environment variables (see .env.example at the repository root). Runs inside the
 `setup` service of docker-compose.yml, but needs only the Python standard library, so it also runs on a host.
@@ -654,6 +655,124 @@ class AppSmith:
         log(f"ok    signed in to AppSmith as {email}")
 
 
+# ------------------------------------------------------------------------------------------ accounts
+# One account per person. ERPNext holds the user and its roles; the MES (AppSmith) login is the same email with
+# the same password, and AppSmith only decides who may open the app. What a person may do in the MES is decided
+# by their ERPNext roles on every call (_prelude.py mes_operator). AppSmith CE cannot sign in through ERPNext
+# (OIDC is a paid AppSmith feature), so setup keeps the two copies in step from .env.
+#
+# The admin (MES_ADMIN_EMAIL) gets every ERPNext role and is the AppSmith instance and workspace admin.
+# The sample users (created when MES_SAMPLE_PASSWORD is set) show one MES role each. AppSmith refuses emails
+# without a real top-level domain (e.g. @local.test), so they use the reserved example.com domain.
+SAMPLE_USERS = [
+    ("mes.operator@example.com", "MES", "Operator", ["Manufacturing User"]),
+    ("mes.supervisor@example.com", "MES", "Supervisor", ["Manufacturing Manager", "Manufacturing User"]),
+    ("mes.maintenance@example.com", "MES", "Maintenance", ["Maintenance User"]),
+]
+# Roles Frappe gives by itself, and Employee, which HRMS removes from any user not linked to an Employee record.
+AUTOMATIC_ROLES = {"Administrator", "Guest", "All", "Desk User", "Employee", "Employee Self Service"}
+
+
+def all_roles(erp):
+    rows = erp.list("Role", filters={"disabled": 0}, fields=["name"])
+    return sorted(r["name"] for r in rows if r["name"] not in AUTOMATIC_ROLES)
+
+
+def erp_password_ok(s, email, password):
+    """True when ERPNext accepts this email and password (a fresh session, nothing is kept)."""
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if s["site_name"]:
+        headers["X-Frappe-Site-Name"] = s["site_name"]
+    try:
+        http("POST", s["erp_internal"] + "/api/method/login", headers,
+             json.dumps({"usr": email, "pwd": password}).encode())
+        return True
+    except HttpError as e:
+        if e.status in (401, 403, 417):
+            return False
+        raise
+
+
+def ensure_erp_account(erp, s, email, first, last, roles, password):
+    """The ERPNext side of a person: enabled System User with at least these roles and this password."""
+    for r in roles:
+        if not erp.exists("Role", r):
+            raise Blocked(f"ERPNext has no role {r!r} (needed by {email}).")
+    u = erp.doc("User", email)
+    if not u:
+        erp.insert({"doctype": "User", "email": email, "first_name": first, "last_name": last,
+                    "user_type": "System User", "send_welcome_email": 0, "enabled": 1,
+                    "roles": [{"role": r} for r in roles], "new_password": password})
+        log(f"added ERPNext user {email} ({len(roles)} roles)")
+        return
+    have = {r["role"] for r in u.get("roles", [])}
+    need = [r for r in roles if r not in have]
+    changes = {}
+    if need or not u.get("enabled") or u.get("user_type") != "System User":
+        changes.update({"roles": u.get("roles", []) + [{"role": r} for r in need], "enabled": 1,
+                        "user_type": "System User"})
+    if not erp_password_ok(s, email, password):
+        changes["new_password"] = password
+    if changes:
+        erp.update("User", email, changes)
+        what = ([f"{len(need)} roles"] if need else []) + (["password"] if "new_password" in changes else [])
+        log(f"upd   ERPNext user {email}: {', '.join(what) or 'enabled'}")
+    else:
+        log(f"ok    ERPNext user {email}")
+
+
+def ensure_appsmith_account(s, email, password, name):
+    """The AppSmith side of a person who is not the admin: sign up with the same password if new."""
+    b = AppSmith(s["appsmith_url"], s["appsmith_public"])
+    r = b.call("POST", "/api/v1/login", form={"username": email, "password": password}) or {}
+    if "error" not in r.get("redirect", "") and (b.call("GET", "/api/v1/users/me") or {}).get("email") == email:
+        log(f"ok    AppSmith login {email}")
+        return True
+    r = b.call("POST", "/api/v1/users", form={"email": email, "password": password, "name": name}) or {}
+    if "error" in r.get("redirect", ""):
+        log(f"WARN  AppSmith login {email} exists with another password, or sign-up is off "
+            f"({urllib.parse.unquote(r['redirect'])[:160]}). Reset it in AppSmith to the .env password.")
+        return False
+    log(f"added AppSmith login {email}")
+    return True
+
+
+def ensure_accounts(erp, s, admin_appsmith=None, ws_id=None):
+    """Make ERPNext and the MES agree on the admin and the sample users (idempotent)."""
+    step("Accounts: one login for ERPNext and the MES")
+    email, password = s["admin_email"], s["admin_password"]
+    if not email or not password:
+        raise Blocked("Set MES_ADMIN_EMAIL and MES_ADMIN_PASSWORD in .env (the shared ERPNext and MES admin).")
+    if len(password) < 8:
+        raise Blocked("MES_ADMIN_PASSWORD must be at least 8 characters.")
+    a = admin_appsmith
+    if a is None:
+        a = AppSmith(s["appsmith_url"], s["appsmith_public"])
+        a.wait_ready()
+        a.sign_in(email, password, s["admin_name"])       # proves the MES admin password before ERPNext changes
+    first, _, last = (s["admin_name"] or "MES Admin").partition(" ")
+    ensure_erp_account(erp, s, email, first, last, all_roles(erp), password)
+
+    sample_pw = env("MES_SAMPLE_PASSWORD")
+    if not sample_pw:
+        log("info  no sample users (set MES_SAMPLE_PASSWORD to add them)")
+        return
+    if len(sample_pw) < 8:
+        raise Blocked("MES_SAMPLE_PASSWORD must be at least 8 characters.")
+    if ws_id is None:
+        ws_id = ((a.call("GET", "/api/v1/workspaces/home") or [{}])[0]).get("id")
+    groups = a.call("GET", f"/api/v1/workspaces/{ws_id}/permissionGroups") or []
+    viewer = next((g for g in groups if g["name"].startswith("App Viewer")), None)
+    if not viewer:
+        raise Blocked("The AppSmith workspace has no App Viewer role.")
+    members = {m["username"] for m in (a.call("GET", f"/api/v1/workspaces/{ws_id}/members") or [])}
+    for m_email, m_first, m_last, roles in SAMPLE_USERS:
+        ensure_erp_account(erp, s, m_email, m_first, m_last, roles, sample_pw)
+        if ensure_appsmith_account(s, m_email, sample_pw, f"{m_first} {m_last}") and m_email not in members:
+            a.call("POST", "/api/v1/users/invite", data={"usernames": [m_email], "permissionGroupId": viewer["id"]})
+            log(f"added {m_email} to the MES workspace as App Viewer")
+
+
 def app_replacements(s, who, site):
     """(old, new) pairs for the strings in the export that name the ERPNext and plant it was built against.
     The labels sit inside HTML built in single-quoted JS strings, so they are HTML-escaped (which also
@@ -826,22 +945,40 @@ def run(check_only=False):
         raise Blocked("Some MES calls failed (above). The installed scripts and the site data do not agree yet.")
 
     url = install_app(s, who, site, key, secret, state)
+    if who["admin"]:
+        ensure_accounts(erp, s)
     log("")
     log("=" * 72)
     log("MES is ready.")
     log(f"  Open:     {url}")
-    log(f"  Sign in:  {s['admin_email']} (MES_ADMIN_PASSWORD from .env)")
+    log(f"  Sign in:  {s['admin_email']} (MES_ADMIN_PASSWORD from .env), the same login on ERPNext and the MES")
+    if env("MES_SAMPLE_PASSWORD"):
+        log("  Samples:  " + ", ".join(u[0] for u in SAMPLE_USERS) + " (MES_SAMPLE_PASSWORD)")
     log(f"  ERPNext:  {s['erp_url']}  (company {site['COMPANY']}, plant floor {site['PLANT_FLOOR']})")
     log("=" * 72)
     return 0
 
 
+def run_accounts():
+    s = load_settings()
+    erp, who = connect(s)
+    if not who["admin"]:
+        raise Blocked("Syncing accounts needs a System Manager's API key in ERPNEXT_API_KEY.")
+    ensure_accounts(erp, s)
+    check_operator(erp, s["admin_email"])
+    log("")
+    log("ACCOUNTS OK.")
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "setup"
-    if cmd not in ("setup", "check"):
+    if cmd not in ("setup", "check", "accounts"):
         log(__doc__)
         return 2
     try:
+        if cmd == "accounts":
+            return run_accounts()
         return run(check_only=cmd == "check")
     except Blocked as e:
         log("")

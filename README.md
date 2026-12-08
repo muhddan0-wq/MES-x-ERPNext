@@ -174,11 +174,26 @@ ERPNext site with no work orders shows empty boards until you plan production.
 
 ## Adding people
 
-1. In ERPNext, give each person an enabled user with the right role:
+Each person has one account: an ERPNext user. Their MES login uses the same email and password, and their
+ERPNext roles decide what they can do in the MES. The MES checks those roles again on every action.
+
+- **The admin** (`MES_ADMIN_EMAIL`) is one account for both systems. Setup gives it every ERPNext role, makes it
+  the AppSmith admin, and sets its ERPNext password to `MES_ADMIN_PASSWORD`.
+- **Sample users** (when `MES_SAMPLE_PASSWORD` is set): `mes.operator@example.com` (Manufacturing User),
+  `mes.supervisor@example.com` (Manufacturing Manager) and `mes.maintenance@example.com` (Maintenance User).
+  Setup creates them on both systems.
+
+To add a real person:
+
+1. In ERPNext, give them an enabled user with the right role:
    - **Manufacturing User**: operators;
    - **Manufacturing Manager**: supervisors;
    - **Maintenance User / Manager**: machine issues.
-2. In the MES, click **Share** (top right) and invite them by the **same email** as their ERPNext user.
+2. In the MES, click **Share** (top right) and invite them by the **same email** as their ERPNext user, then
+   have them set the same password they use for ERPNext. AppSmith's free edition cannot sign people in through
+   ERPNext (that is a paid AppSmith feature), so the two passwords are kept the same by hand.
+
+To make the admin and sample users agree again after a password change: `docker compose run --rm setup accounts`.
 
 ---
 
@@ -249,7 +264,8 @@ The start script fills in the first five. Everything else is optional.
 |---|---|
 | `ERPNEXT_URL` | ERPNext address as your browser opens it |
 | `ERPNEXT_API_KEY`, `ERPNEXT_API_SECRET` | Admin API key, used to install |
-| `MES_ADMIN_EMAIL`, `MES_ADMIN_PASSWORD` | The MES login, created on the first start |
+| `MES_ADMIN_EMAIL`, `MES_ADMIN_PASSWORD` | The one admin login for both ERPNext and the MES: every ERPNext role, AppSmith admin |
+| `MES_SAMPLE_PASSWORD` | Optional. Adds the sample users `mes.operator@`, `mes.supervisor@` and `mes.maintenance@example.com` to both |
 | `MES_PORT` | Port of the MES on this computer (default `8081`) |
 | `MES_COMPANY`, `MES_PLANT_FLOOR` | Which company and plant floor to run. Blank: setup picks the only one, or asks you to choose. |
 | `MES_WH_STORES`, `MES_WH_WIP`, `MES_WH_FG` | Store, work-in-progress and finished-goods warehouses. Blank: read from ERPNext. |

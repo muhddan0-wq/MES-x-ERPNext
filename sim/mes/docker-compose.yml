@@ -20,6 +20,8 @@ services:
       - appsmith_stacks:/appsmith-stacks
     environment:
       APPSMITH_DISABLE_TELEMETRY: "true"
+      # The instance address. Needed to add users to the MES workspace (setup's account sync uses invites).
+      APPSMITH_BASE_URL: http://localhost:8082
     extra_hosts:
       - "host.docker.internal:${HOST_GATEWAY_IP:-192.168.65.254}"
     healthcheck:
