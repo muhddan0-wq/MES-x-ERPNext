@@ -370,8 +370,11 @@ def ensure_doctype(erp, spec):
                 "fields": spec["fields"], "permissions": spec["permissions"]}
         if spec.get("istable"):
             base.update({"istable": 1, "editable_grid": 1})
+        elif spec.get("issingle"):
+            base.update({"issingle": 1})
         else:
-            rule = "By fieldname" if spec["autoname"].startswith("field:") else "Expression (old style)"
+            rule = "By fieldname" if spec["autoname"].startswith("field:") else (
+                "Random" if spec["autoname"] == "hash" else "Expression (old style)")
             base.update({"autoname": spec["autoname"], "naming_rule": rule, "title_field": spec["title_field"],
                          "sort_field": "creation", "sort_order": "DESC"})
         erp.insert(base)

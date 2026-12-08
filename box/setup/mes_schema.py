@@ -9,6 +9,9 @@ MES Machine Issue    machine stalls and breakdowns linked to a Workstation
 MES Batch Genealogy  one finished-goods batch and the input batches it consumed
 MES Assembly *       assembly workflows (steps, versions) and their binding to work orders
 MES Batch Reader     role with read on ERPNext Batch, given to the MES API user (nothing else)
+MES Shopfloor Settings  (single) F0 operator identity: require a badge-in operator token, token lifetime
+MES Operator Session    F0: one badge-in (user, employee, station user, expiry); only the token's sha256 is stored
+MES Machine Issue.downtime_entry  F0: the ERPNext Downtime Entry the andon opened (closed when the issue is resolved)
 
 Only System Manager may write these DocTypes directly. Everyone else reads them; every change goes through
 the validating mes_* server scripts.
@@ -169,6 +172,7 @@ DOCTYPES = [
             f("resolved_by", "Link", options="User"),
             f("resolved_on", "Datetime"),
             f("request_id", "Data", unique=1, read_only=1, hidden=1),
+            f("downtime_entry", "Link", "Downtime Entry", options="Downtime Entry", read_only=1),
         ],
         "permissions": perms(("System Manager", 1), ("Maintenance Manager", 0), ("Maintenance User", 0),
                              ("Manufacturing Manager", 0), ("Manufacturing User", 0)),
@@ -220,6 +224,35 @@ DOCTYPES = [
             f("bound_on", "Datetime", reqd=1),
         ],
         "permissions": perms(("System Manager", 1), ("Manufacturing Manager", 0), ("Manufacturing User", 0)),
+    },
+]
+
+DOCTYPES += [
+    {
+        "name": "MES Shopfloor Settings", "issingle": 1,
+        "fields": [
+            f("require_operator_token", "Check", "Require Badge-in Operator Token", default="0",
+              description="On: the shopfloor operator is the ERPNext user linked to the scanned badge's Employee, carried "
+                          "by a token issued at badge-in; the email the browser sends is no longer trusted. Every operator "
+                          "needs Employee > User ID set. Off: the previous behaviour."),
+            f("token_hours", "Int", "Token Lifetime (hours)", default="12"),
+        ],
+        "permissions": perms(("System Manager", 1), ("Manufacturing Manager", 0)),
+    },
+    {
+        "name": "MES Operator Session", "autoname": "hash", "title_field": "employee_name",
+        "fields": [
+            f("user", "Link", options="User", reqd=1, in_list_view=1, in_standard_filter=1),
+            f("employee", "Link", options="Employee", reqd=1, in_list_view=1, in_standard_filter=1),
+            f("employee_name", "Data"),
+            f("station_user", "Data", "Station (Appsmith) User"),
+            f("col1", "Column Break"),
+            f("issued_on", "Datetime", in_list_view=1),
+            f("expires_on", "Datetime", in_list_view=1),
+            f("revoked", "Check"),
+            f("token_hash", "Data", "Token SHA-256", unique=1, read_only=1, hidden=1),
+        ],
+        "permissions": perms(("System Manager", 1)),
     },
 ]
 

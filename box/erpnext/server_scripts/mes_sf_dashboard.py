@@ -1,6 +1,12 @@
 # POST /api/method/mes_sf_dashboard  {operator, workstation?, days?}
 # Plant dashboard (Tulip-style) and, when a workstation is given, that station's own performance numbers.
 # Read-only. "Today" is the site date; days > 1 widens the window back from today.
+# F0 (MES-SYSTEM-DOCUMENTATION 9.5): these plant figures are NOT OEE and are not named like it. Availability,
+# Performance and Quality come only from mes_oee (mes_oee_dashboard). Here:
+#   schedule_attainment  % of the planned quantity due by now that is complete
+#   machine_down_pct     % of the 08:00-17:00 window that andon issues (Stalled / Completely Down) had machines down,
+#                        averaged over the workstations; machine_down_min the summed minutes
+#   defect_rate          % of reported units (complete + defect qty) that defect reports name
 who = M["operator"](M)
 ws_filter = M["arg"](M, "workstation")
 days = int(M["arg"](M, "days", 1) or 1)
@@ -94,7 +100,7 @@ for p in planned:
 complete = sum([done_by_ws[k] for k in done_by_ws])
 plan = sum([plan_by_ws[k] for k in plan_by_ws])
 target_now = plan * (float(days - 1) / days + shift_frac / days) if plan else 0
-performance = round(100.0 * complete / target_now, 1) if target_now else None
+schedule_attainment = round(100.0 * complete / target_now, 1) if target_now else None
 
 down_by_ws = {}
 down_by_reason = {}
@@ -111,12 +117,13 @@ avail_rows = []
 for s in ws_names:
     dm = min(down_by_ws.get(s, 0), elapsed_window) if elapsed_window else 0
     avail_rows.append({"workstation": s, "up_min": round(max(elapsed_window - dm, 0)), "down_min": round(dm),
-                       "availability": round(100.0 * (elapsed_window - dm) / elapsed_window, 1) if elapsed_window else None})
-active_avail = [r for r in avail_rows if r["availability"] is not None]
-availability = round(sum([r["availability"] for r in active_avail]) / len(active_avail), 1) if active_avail else None
+                       "down_pct": round(100.0 * dm / elapsed_window, 1) if elapsed_window else None})
+active_avail = [r for r in avail_rows if r["down_pct"] is not None]
+machine_down_pct = round(sum([r["down_pct"] for r in active_avail]) / len(active_avail), 1) if active_avail else None
+machine_down_min = round(sum([r["down_min"] for r in avail_rows]))
 
 defect_qty = sum([(d.qty_affected or 1) for d in defects])
-quality = round(100.0 * complete / (complete + defect_qty), 1) if (complete + defect_qty) else None
+defect_rate = round(100.0 * defect_qty / (complete + defect_qty), 1) if (complete + defect_qty) else None
 def_by_ws = {}
 def_by_cat = {}
 for d in defects:
@@ -174,10 +181,11 @@ events = sorted(events, key=lambda e: str(e["at"]), reverse=True)[:25]
 out = {
     "operator": who, "now": now, "days": days, "shift": {"from": "08:00", "to": "17:00", "elapsed_pct": round(100 * shift_frac, 1)},
     "totals": {"complete": complete, "plan": plan, "target_now": round(target_now, 1), "defects": defect_qty,
-               "performance": performance, "availability": availability, "quality": quality,
+               "schedule_attainment": schedule_attainment, "machine_down_pct": machine_down_pct,
+               "machine_down_min": machine_down_min, "defect_rate": defect_rate,
                "machines_down": len([s for s in station_rows if s["state"] == "down"])},
     "hourly": [{"label": k, "value": hours[k]} for k in sorted(hours)],
-    "availability_by_station": avail_rows,
+    "down_time_by_station": avail_rows,
     "downtime_pareto": pareto(down_by_reason),
     "defects_by_station": [{"label": k, "value": def_by_ws[k]} for k in sorted(def_by_ws)],
     "defect_pareto": pareto(def_by_cat),

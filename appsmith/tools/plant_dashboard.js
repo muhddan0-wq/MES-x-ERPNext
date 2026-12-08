@@ -132,7 +132,7 @@ function renderPlant() {
   const plantState = t.machines_down ? "bad" : d.stations.some((s) => s.state === "warn") ? "warn" : "ok";
   const winTxt = D.days === 1 ? "today" : "last " + D.days + " days";
   // Availability chart and loss pareto come from the engine when it answered, otherwise from mes_sf_dashboard.
-  const avRows = o ? o.stations.map((s) => ({ workstation: s.workstation, up_min: Math.round(s.operating_time_s / 60), down_min: Math.round(Math.max(0, s.planned_production_time_s - s.operating_time_s) / 60) })) : d.availability_by_station;
+  const avRows = o ? o.stations.map((s) => ({ workstation: s.workstation, up_min: Math.round(s.operating_time_s / 60), down_min: Math.round(Math.max(0, s.planned_production_time_s - s.operating_time_s) / 60) })) : d.down_time_by_station;
   const lossRows = o ? o.downtime_pareto : d.downtime_pareto;
   const h = '<div class="pd-head"><div class="logo"><i>&#9670;</i>SHRDC</div><div class="t">P1 Shah Alam Plant</div>' +
     '<button data-days="1" class="' + (D.days === 1 ? "on" : "") + '">Today</button><button data-days="7" class="' + (D.days === 7 ? "on" : "") + '">7 days</button>' +
@@ -143,20 +143,23 @@ function renderPlant() {
     '<div class="k"><div class="l">Plan <span>' + winTxt + '</span></div><div class="v">' + num(t.plan, 0) + "</div></div>" +
     '<div class="k"><div class="l">Defects <span>' + winTxt + '</span></div><div class="v" style="color:' + (t.defects ? "#c0392b" : "inherit") + '">' + num(t.defects, 0) + "</div></div></div>" +
     oeeCard() +
-    '<div class="pd-card"><h3>Availability</h3><div class="pd-row"><div><div class="pd-big ' + fClass(p.availability, tg.availability) + '">' + fTxt(p.availability) + '</div>' +
-    '<div class="pd-sub">Operating time ÷ planned production time (working hours minus breaks and planned downtime)</div>' +
+    (o ? '<div class="pd-card"><h3>Availability</h3><div class="pd-row"><div><div class="pd-big ' + fClass(p.availability, tg.availability) + '">' + fTxt(p.availability) + '</div>' +
+    '<div class="pd-sub">Operating time ÷ planned production time (working hours minus breaks and planned downtime)</div>'
+      : '<div class="pd-card"><h3>Machine down time <span class="pd-h">andon issues, not Availability</span></h3><div class="pd-row"><div><div class="pd-big">' + (t.machine_down_pct === null || t.machine_down_pct === undefined ? "—" : num(t.machine_down_pct, 1) + " %") + '</div>' +
+        '<div class="pd-sub">Share of 08:00–17:00 with a machine Stalled or Completely Down (OEE engine not answering)</div>') +
     (o ? '<div class="pd-sub">' + hrs(p.operating_time_s) + " running of " + hrs(p.planned_production_time_s) + " planned</div>" : "") +
     '<div class="pd-legend"><span><i style="background:' + GREEN + '"></i>' + (o ? "Running" : "Up") + '</span><span><i style="background:' + RED + '"></i>' + (o ? "Not running" : "Down") + "</span></div></div>" +
     '<div class="pd-chart">' + stackBars(avRows) + '</div><div class="pd-chart">' + pareto(lossRows, " min") + '<div class="pd-sub" style="text-align:center">' + (o ? "Availability losses by reason (minutes)" : "Downtime reasons (minutes)") + "</div></div></div></div>" +
     '<div class="pd-card"><h3>Performance</h3><div class="pd-row two"><div><div class="pd-big ' + fClass(p.performance, tg.performance) + '">' + fTxt(p.performance) + '</div>' +
     '<div class="pd-sub">Ideal cycle time × units made ÷ operating time</div>' +
     (o && p.ideal_time_s !== null ? '<div class="pd-sub">' + hrs(p.ideal_time_s) + " of ideal output in " + hrs(p.performance_operating_time_s) + " running</div>" : "") +
-    '</div><div class="pd-chart">' + lineChart(d.hourly) + '<div class="pd-sub" style="text-align:center">Units per hour · plan: ' + num(t.complete, 0) + " done vs " + num(t.target_now, 0) + " expected by now</div></div></div></div>" +
+    '</div><div class="pd-chart">' + lineChart(d.hourly) + '<div class="pd-sub" style="text-align:center">Units per hour · schedule attainment ' + (t.schedule_attainment === null || t.schedule_attainment === undefined ? "—" : num(t.schedule_attainment, 1) + " %") + ": " + num(t.complete, 0) + " done vs " + num(t.target_now, 0) + " expected by now</div></div></div></div>" +
     '<div class="pd-card"><h3>Quality</h3><div class="pd-row"><div><div class="pd-big ' + fClass(p.quality, tg.quality) + '">' + fTxt(p.quality) + '</div>' +
-    '<div class="pd-sub">Good units ÷ total units (Job Card completed qty vs completed + process loss)</div>' +
+    '<div class="pd-sub">' + (o && o.reject_source === "Job Card process loss" ? "Good units ÷ total units (Job Card completed qty vs completed + process loss)"
+      : "Good units ÷ (good + rejected); rejected = defect reports a supervisor confirmed as Scrap or Rework") + '</div>' +
     (o ? '<div class="pd-sub">' + num(p.good_units, 0) + " good of " + num(p.total_units, 0) + "</div>" : "") + "</div>" +
     '<div class="pd-chart">' + bars(d.defects_by_station, RED) + '<div class="pd-sub" style="text-align:center">Defect reports by station</div></div><div class="pd-chart">' + pareto(d.defect_pareto) +
-    '<div class="pd-sub" style="text-align:center">Defect reasons (reports)</div></div></div></div>' +
+    '<div class="pd-sub" style="text-align:center">Defect reasons (all reports) · defect rate ' + (t.defect_rate === null || t.defect_rate === undefined ? "—" : num(t.defect_rate, 1) + " %") + '</div></div></div></div>' +
     '</div><div class="pd-col"><div class="pd-card"><h3>Stations</h3><div class="pd-stations">' + d.stations.map((s) =>
       '<div class="pd-st ' + s.state + '"><b>' + esc(s.workstation) + '</b><span class="r">' + num(s.done, 0) + " / " + num(s.plan, 0) + "</span><span>" + esc(noPrefix(s.type)) + '</span><span class="r">' +
       esc(s.state === "run" ? "Running " + s.running.job_card : s.state === "idle" ? "Idle" : s.machine_status) + "</span></div>").join("") + "</div></div>" +

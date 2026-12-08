@@ -3,6 +3,7 @@
 #   my_reports                     anyone: the operator's own defect reports and machine issues
 #   defect_update  {name, status, disposition?, comments?}           supervisor
 #   issue_update   {name, status?, assigned_to?, notes?}             maintenance (supervisor may only acknowledge)
+#                  F0: Resolved / Closed also closes the issue's ERPNext Downtime Entry (idempotent)
 #   void_scan      {name, reason}                                    supervisor: withdraws a valid scan made by mistake
 who = M["operator"](M)
 action = (M["arg"](M, "action") or "").lower()
@@ -11,6 +12,8 @@ DEF_FIELDS = ["name", "work_order", "job_card", "item_code", "item_name", "unit_
 ISS_FIELDS = ["name", "workstation", "work_order", "job_card", "issue_type", "severity", "machine_status", "description", "status",
               "assigned_to", "resolution_notes", "reported_by_name", "acknowledged_by", "acknowledged_on", "resolved_by",
               "resolved_on", "creation"]
+if frappe.get_meta("MES Machine Issue").get_field("downtime_entry"):
+    ISS_FIELDS.append("downtime_entry")
 now = frappe.utils.now_datetime()
 out = {"ok": True, "operator": who}
 
@@ -103,6 +106,8 @@ elif action == "issue_update":
         doc.resolution_notes = ((doc.resolution_notes or "") + "\n" if doc.resolution_notes else "") + "%s: %s" % (who["name"], notes)
     doc.status = status
     doc.save(ignore_permissions=True)
+    if status in ("Resolved", "Closed") and doc.get("downtime_entry"):
+        out["downtime_entry"], out["downtime_state"] = M["downtime_close"](M, doc, who["name"])
     rcpt = [u for u in (doc.reported_by, doc.assigned_to) if u and u != who["user"]]
     if rcpt:
         M["notify"](M, "Machine issue %s on %s: %s" % (doc.name, doc.workstation, status), "MES Machine Issue", doc.name, notes or status, users=rcpt)

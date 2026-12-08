@@ -25,7 +25,7 @@ const SAMPLE = {
   now: '2026-12-01 10:30:00',
   totals: { complete: 412, plan: 900, target_now: 450, defects: 9, performance: 91.6, availability: 87.2, quality: 97.9, machines_down: 1 },
   hourly: [{ label: '2026-12-01 08:00', value: 120 }, { label: '2026-12-01 09:00', value: 160 }, { label: '2026-12-01 10:00', value: 132 }],
-  availability_by_station: [{ workstation: 'P1-DRL-01', up_min: 140, down_min: 10 }, { workstation: 'P1-RHD-01', up_min: 110, down_min: 40 }],
+  down_time_by_station: [{ workstation: 'P1-DRL-01', up_min: 140, down_min: 10 }, { workstation: 'P1-RHD-01', up_min: 110, down_min: 40 }],
   downtime_pareto: [{ label: 'Tool change', value: 30, cum_pct: 60 }, { label: 'Material', value: 20, cum_pct: 100 }],
   defects_by_station: [{ label: 'P1-DRL-01', value: 5 }, { label: 'P1-RHD-01', value: 4 }],
   defect_pareto: [{ label: 'Burr', value: 6, cum_pct: 67 }, { label: 'Scratch', value: 3, cum_pct: 100 }],

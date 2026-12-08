@@ -109,13 +109,72 @@ M["SF"] = {
     "NOTIFY_ROLES": ["Maintenance Manager", "Maintenance User", "Manufacturing Manager"],
     "ENFORCE_FINISH_GATE": True,
     "EMPLOYEE_COMPANIES": M.get("EMPLOYEE_COMPANIES", ["SHRDC"]),
+    # F0 operator identity (MES-SYSTEM-DOCUMENTATION 9.1): off until MES Shopfloor Settings.require_operator_token is set.
+    "SETTINGS_DT": "MES Shopfloor Settings",
+    "SESSION_DT": "MES Operator Session",
+    "TOKEN_HOURS": 12,
+    # F0 andon downtime: machine states that stop the machine, and the ERPNext Downtime Entry stop_reason (a fixed
+    # Select) for each Machine Issue type. OEE Downtime Rules decide whether a reason is planned (none of these are).
+    "DOWN_STATES": ["Stalled", "Completely Down"],
+    "STOP_REASON": {"Machine Stalled": "Machine malfunction", "Machine Breakdown": "Unplanned machine maintenance",
+                    "Mechanical Failure": "Machine malfunction", "Electrical Failure": "Electricity down",
+                    "Abnormal Noise": "Machine malfunction", "Overheating": "Machine malfunction",
+                    "Safety Concern": "Other", "Maintenance Required": "Unplanned machine maintenance", "Other": "Other"},
 }
 
 
+def mes_token_mode(M):
+    """True when the site requires a badge-in operator token (MES Shopfloor Settings). Off on a site without it."""
+    if "token_mode_on" not in M:                 # cached per call; M["token_mode"] is this function
+        on = False
+        if frappe.db.exists("DocType", M["SF"]["SETTINGS_DT"]):
+            on = bool(frappe.utils.cint(frappe.db.get_single_value(M["SF"]["SETTINGS_DT"], "require_operator_token")))
+        M["token_mode_on"] = on
+    return M["token_mode_on"]
+
+
+def mes_token_session(M):
+    """The live MES Operator Session behind the request's operator_token, or None (missing, unknown, revoked, expired).
+    Only the sha256 of a token is stored, so the table cannot be used to sign in."""
+    tok = M["arg"](M, "operator_token")
+    if not tok:
+        return None
+    s = frappe.db.get_value(M["SF"]["SESSION_DT"], {"token_hash": frappe.utils.sha256_hash(tok)},
+                            ["name", "user", "employee", "station_user", "expires_on", "revoked"], as_dict=True)
+    if not s or frappe.utils.cint(s.revoked) or frappe.utils.get_datetime(s.expires_on) <= frappe.utils.now_datetime():
+        return None
+    return s
+
+
+def mes_issue_token(M, user, emp):
+    """Badge-in in token mode: a new random operator token for (user, employee), valid TOKEN_HOURS (MES Shopfloor
+    Settings.token_hours). The caller gets the token once; the server keeps its hash."""
+    tok = frappe.utils.generate_hash(length=40)
+    hours = frappe.utils.cint(frappe.db.get_single_value(M["SF"]["SETTINGS_DT"], "token_hours")) or M["SF"]["TOKEN_HOURS"]
+    now = frappe.utils.now_datetime()
+    station = M["arg"](M, "operator") or user
+    doc = frappe.get_doc({"doctype": M["SF"]["SESSION_DT"], "token_hash": frappe.utils.sha256_hash(tok), "user": user,
+                          "employee": emp["id"], "employee_name": emp["name"], "station_user": station,
+                          "issued_on": now, "expires_on": frappe.utils.add_to_date(now, hours=hours), "revoked": 0})
+    doc.insert(ignore_permissions=True)
+    return {"token": tok, "session": doc.name, "expires_on": doc.expires_on}
+
+
 def mes_operator(M, need=None):
-    """The shopfloor person behind this call. Appsmith sends its logged-in user's email as `operator`;
-    it must be an enabled ERPNext user, and their ERPNext roles decide what they may do."""
+    """The shopfloor person behind this call; their ERPNext roles decide what they may do.
+    Token mode off (default): Appsmith sends its logged-in user's email as `operator`; it must be an enabled ERPNext
+    user. Token mode on: the person comes from the server-side session of the `operator_token` issued at badge-in
+    (Employee > User ID of the badge); an `operator` in the body that is not the session's station user is refused."""
     email = M["arg"](M, "operator")
+    if M["token_mode"](M):
+        s = M.get("session") or M["token_session"](M)
+        if not s:
+            frappe.throw("Scan your ID badge to sign in: there is no valid operator session for this station",
+                         frappe.PermissionError)
+        if email and email not in (s.station_user, s.user):
+            frappe.throw("Operator %s is not the operator signed in with this badge session" % (email,), frappe.PermissionError)
+        M["session"] = s
+        email = s.user
     if not email:
         frappe.throw("Operator is required")
     u = frappe.db.get_value("User", email, ["name", "full_name", "enabled"], as_dict=True)
@@ -129,7 +188,7 @@ def mes_operator(M, need=None):
     if not (op or maint):
         frappe.throw("%s has no shopfloor role" % (email,), frappe.PermissionError)
     who = {"user": u.name, "name": u.full_name or u.name, "operate": op, "supervisor": sup,
-           "maintenance": maint, "admin": admin,
+           "maintenance": maint, "admin": admin, "verified": bool(M.get("session")),
            "role": "Administrator" if admin else "Supervisor" if sup else "Maintenance" if maint and not op else "Shopfloor"}
     if need and not who[need]:
         frappe.throw("Not permitted: this needs %s rights" % (need,), frappe.PermissionError)
@@ -154,8 +213,17 @@ def mes_find_employee(M, code):
 
 
 def mes_employee(M, required=True):
-    """The person at the station, identified by their ID badge (`employee`). Recorded on every scan, issue, time log and report."""
+    """The person at the station, identified by their ID badge (`employee`). Recorded on every scan, issue, time log and report.
+    In token mode the employee is the badge-in session's; a different badge in the body is refused."""
     code = M["arg"](M, "employee")
+    s = M.get("session")
+    if s:
+        if code:
+            e = M["find_employee"](M, code)
+            if not e or e.name != s.employee:
+                frappe.throw("Badge %s is not the operator signed in on this station; scan your badge again" % (code,),
+                             frappe.PermissionError)
+        code = s.employee
     if not code:
         if required:
             frappe.throw("Scan your ID badge first, so ERPNext records who did this")
@@ -556,6 +624,80 @@ def mes_files(M, doctype, name):
                           fields=["file_name", "file_url", "is_private"], order_by="creation asc")
 
 
+def mes_downtime_overlap(M, workstation, a, b, exclude=None):
+    """A closed Downtime Entry on the workstation overlapping [a, b) (ERPNext 16.61 refuses to save over one)."""
+    rows = frappe.db.sql("""select name from `tabDowntime Entry` where workstation=%s and docstatus < 2 and name != %s
+        and to_time is not null and from_time < %s and to_time > %s limit 1""", (workstation, exclude or "", b, a))
+    return rows[0][0] if rows else None
+
+
+def mes_downtime_open(M, issue, operator_employee):
+    """Andon -> ERPNext Downtime Entry (F0). A Machine Issue whose machine is Stalled or Completely Down opens one
+    entry on the workstation, stop_reason mapped from the issue type, to_time empty while the machine is down (as the
+    sim writes it: inserted through ERPNext's validation with a transient end one second later, then cleared).
+    Idempotent: an issue that already has an entry keeps it; another open andon on the same machine shares its
+    entry. Returns (entry name or None, warning or None)."""
+    if issue.machine_status not in M["SF"]["DOWN_STATES"]:
+        return None, None
+    if issue.get("downtime_entry"):
+        return issue.downtime_entry, None
+    shared = frappe.db.sql("""select i.downtime_entry from `tabMES Machine Issue` i join `tabDowntime Entry` d on d.name = i.downtime_entry
+        where i.workstation=%s and i.name != %s and d.to_time is null and d.docstatus < 2 and i.status in %s
+        order by i.creation limit 1""", (issue.workstation, issue.name, tuple(M["SF"]["OPEN_ISSUE"])))
+    if shared:
+        frappe.db.set_value("MES Machine Issue", issue.name, "downtime_entry", shared[0][0])
+        return shared[0][0], None
+    if not operator_employee:
+        return None, "No Downtime Entry: ERPNext needs an Employee as its operator; scan a badge when raising the andon"
+    start = frappe.utils.now_datetime().replace(microsecond=0)
+    probe = frappe.utils.add_to_date(start, seconds=1)
+    clash = M["downtime_overlap"](M, issue.workstation, start, probe)
+    if clash:
+        return None, "No Downtime Entry: %s already records downtime on %s at this time" % (clash, issue.workstation)
+    reason = M["SF"]["STOP_REASON"].get(issue.issue_type, "Other")
+    doc = frappe.get_doc({"doctype": "Downtime Entry", "workstation": issue.workstation, "operator": operator_employee,
+                          "from_time": start, "to_time": probe, "stop_reason": reason,
+                          "remarks": "MES andon %s: %s, machine %s. %s" % (issue.name, issue.issue_type, issue.machine_status,
+                                                                           (issue.description or "")[:300])})
+    doc.insert(ignore_permissions=True)
+    frappe.db.set_value("Downtime Entry", doc.name, {"to_time": None, "downtime": 0}, update_modified=False)
+    frappe.db.set_value("MES Machine Issue", issue.name, "downtime_entry", doc.name)
+    return doc.name, None
+
+
+def mes_downtime_close(M, issue, who_name):
+    """Resolving the andon closes its Downtime Entry at now (F0). Idempotent: a closed entry is left as it is, and an
+    entry shared with another still-open andon on the machine stays open until the last one is resolved. Returns
+    (entry name or None, state: closed / already closed / still open / none)."""
+    name = issue.get("downtime_entry")
+    if not name or not frappe.db.exists("Downtime Entry", name):
+        return None, "none"
+    d = frappe.db.get_value("Downtime Entry", name, ["name", "from_time", "to_time", "remarks"], as_dict=True)
+    if d.to_time:
+        return name, "already closed"
+    others = frappe.db.sql("""select name from `tabMES Machine Issue` where downtime_entry=%s and name != %s and status in %s""",
+                           (name, issue.name, tuple(M["SF"]["OPEN_ISSUE"])))
+    if others:
+        return name, "still open"
+    end = frappe.utils.now_datetime().replace(microsecond=0)
+    start = frappe.utils.get_datetime(d.from_time)
+    if end <= start:
+        end = frappe.utils.add_to_date(start, seconds=1)
+    note = "%s\nResolved through MES %s by %s." % (d.remarks or "", issue.name, who_name)
+    clash = M["downtime_overlap"](M, issue.workstation, start, end, name)
+    if clash:
+        # Another writer recorded downtime on this machine meanwhile: close without ERPNext's overlap check (mes_oee
+        # counts overlapping downtime once) and say so on the entry.
+        frappe.db.set_value("Downtime Entry", name, {"to_time": end, "downtime": (end - start).total_seconds() / 60.0,
+                                                     "remarks": note + " Overlaps " + clash + "."})
+        return name, "closed"
+    doc = frappe.get_doc("Downtime Entry", name)
+    doc.to_time = end
+    doc.remarks = note
+    doc.save(ignore_permissions=True)
+    return name, "closed"
+
+
 M["WF"] = {"MAX_DEPTH": 10, "IMAGE_EXT": ["jpg", "jpeg", "png", "gif", "webp", "svg"],
            "STATUS_FLAGS": ["Expert Review", "Missing Information", "Missing Image", "Component Removed", "Component Added", "Quantity Changed", "Not In BOM"]}
 
@@ -773,6 +915,12 @@ M["dt_minutes"] = mes_dt_minutes
 M["calendar"] = mes_calendar
 M["conflicts"] = mes_conflicts
 M["operator"] = mes_operator
+M["token_mode"] = mes_token_mode
+M["token_session"] = mes_token_session
+M["issue_token"] = mes_issue_token
+M["downtime_overlap"] = mes_downtime_overlap
+M["downtime_open"] = mes_downtime_open
+M["downtime_close"] = mes_downtime_close
 M["replay"] = mes_replay
 M["find_employee"] = mes_find_employee
 M["employee"] = mes_employee
