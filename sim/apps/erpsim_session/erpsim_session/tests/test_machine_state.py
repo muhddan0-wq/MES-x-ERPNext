@@ -304,5 +304,44 @@ class TestMesOeeConversion(unittest.TestCase):
         self.assertIn("PLANNED_ALLOWANCE_EXCEEDED", r["issues"])
 
 
+class TestDowntimeIntervals(unittest.TestCase):
+    """ERPNext 16.61 refuses a Downtime Entry with to_time <= from_time ("To Time must be after From Time"):
+    zero-length and reversed intervals must be skipped, and an open entry's insert must use a later placeholder."""
+
+    T = dt.datetime(2026, 12, 8, 8, 0, 0)
+
+    def test_real_interval(self):
+        self.assertTrue(ms.has_duration(self.T, self.T + dt.timedelta(seconds=1)))
+        self.assertTrue(ms.has_duration(self.T, self.T + dt.timedelta(microseconds=1)))
+        self.assertTrue(ms.has_duration("2026-12-08 08:00:00", "2026-12-08 08:00:05"))
+
+    def test_zero_length_is_skipped(self):
+        self.assertFalse(ms.has_duration(self.T, self.T))
+        self.assertFalse(ms.has_duration("2026-12-08 08:00:00", "2026-12-08 08:00:00.000000"))
+
+    def test_reversed_is_skipped(self):
+        self.assertFalse(ms.has_duration(self.T, self.T - dt.timedelta(seconds=1)))
+
+    def test_missing_end_or_start(self):
+        self.assertFalse(ms.has_duration(self.T, None))
+        self.assertFalse(ms.has_duration(None, self.T))
+        self.assertFalse(ms.has_duration("", self.T))
+
+    def test_open_placeholder_passes_erpnext_check(self):
+        end = ms.open_entry_placeholder_end(self.T)
+        self.assertTrue(ms.has_duration(self.T, end))      # what Downtime Entry.validate requires
+        self.assertEqual(end - self.T, dt.timedelta(seconds=1))
+        self.assertEqual(ms.open_entry_placeholder_end("2026-12-08 08:00:00"), end)
+
+    def test_new_session_never_replays_recorded_time(self):
+        now = self.T
+        self.assertEqual(ms.default_sim_start(now), now)                        # nothing recorded yet
+        self.assertEqual(ms.default_sim_start(now, now - dt.timedelta(hours=1)), now)
+        ahead = now + dt.timedelta(hours=12)                                     # a 3600x session ran ahead
+        self.assertEqual(ms.default_sim_start(now, ahead), ahead)
+        self.assertEqual(ms.default_sim_start(now, "2026-12-08 20:20:25.276485"),
+                         dt.datetime(2026, 12, 8, 20, 20, 25, 276485))
+
+
 if __name__ == "__main__":
     unittest.main()

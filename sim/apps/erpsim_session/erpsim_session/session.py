@@ -289,13 +289,13 @@ def start(name: str) -> dict:
         now = now_datetime()
         doc.started_at = now
         doc.stopped_at = None
-        if not doc.sim_start_time:
-            doc.sim_start_time = now
+        from erpsim_session import machine                    # planned idle until each machine's first job
+        if not doc.sim_start_time:                            # never replay time already recorded on the machines
+            doc.sim_start_time = ms.default_sim_start(now, machine.recorded_until(sel["workstations"]))
         doc.sim_elapsed_seconds = 0
         doc.sim_time = doc.sim_start_time
         doc.last_error = None
         state = build_production_state(sel, now, doc.sim_start_time)
-        from erpsim_session import machine                    # planned idle until each machine's first job
         machine.open_initial_entries(doc.name, state, doc.sim_start_time)
         doc.production_state = json.dumps(state, default=str)
         doc = _step(doc, sm.RUNNING, "started", now=now)

@@ -416,6 +416,48 @@ def initial_opener(session: str, workstation: str) -> str:
     return f"{session}:{workstation}:{INITIAL_CAUSE}"
 
 
+# Downtime Entry intervals. ERPNext 16.61's Downtime Entry.validate refuses to_time <= from_time ("To Time must be
+# after From Time") and to_time is mandatory, so:
+#  - an OPEN entry (Phase 12) is inserted through ERPNext's validation with a placeholder end one second after its
+#    start, and its to_time is cleared in the same transaction right after the insert. The placeholder is never
+#    committed, never read and never counted (downtime is reset to 0 with it), so it moves no OEE or timeline time;
+#  - a stop with no duration (it ends at the instant it started, e.g. two transitions in one tick at a fast speed)
+#    writes NO entry: an open one is deleted, a closed one is never inserted. Nothing is padded.
+OPEN_ENTRY_PLACEHOLDER = dt.timedelta(seconds=1)
+
+
+def _as_datetime(value) -> dt.datetime | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, dt.datetime):
+        return value
+    if isinstance(value, dt.date):
+        return dt.datetime.combine(value, dt.time())
+    return dt.datetime.fromisoformat(str(value).strip().replace("T", " "))
+
+
+def has_duration(start, end) -> bool:
+    """True when [start, end) is a real interval ERPNext accepts (end strictly after start). False for a missing
+    end or start, a zero-length interval and a reversed one."""
+    s, e = _as_datetime(start), _as_datetime(end)
+    return s is not None and e is not None and e > s
+
+
+def open_entry_placeholder_end(start) -> dt.datetime:
+    """The transient to_time an open Downtime Entry is inserted with (cleared before the transaction ends)."""
+    return _as_datetime(start) + OPEN_ENTRY_PLACEHOLDER
+
+
+def default_sim_start(now, recorded_until=None) -> dt.datetime:
+    """Where a session's simulation clock starts when no start time was chosen: the wall clock, but never before
+    the latest time already recorded on its machines (a Downtime Entry or Job Card time log of an earlier session).
+    A fast session runs simulation time ahead of the wall clock; restarting at the wall clock would replay a
+    period already recorded on the same machines (two states at once, counted twice by mes_oee, and refused by
+    ERPNext 16.61's Downtime Entry overlap check)."""
+    n, r = _as_datetime(now), _as_datetime(recorded_until)
+    return max(n, r) if r is not None else n
+
+
 def breakdown_closed(current: str, target: str) -> bool:
     """True when this transition ends a breakdown episode (a Downtime Entry is written)."""
     return current in BREAKDOWN_STATES and target not in BREAKDOWN_STATES
