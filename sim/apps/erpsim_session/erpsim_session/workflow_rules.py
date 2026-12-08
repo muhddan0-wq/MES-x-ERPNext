@@ -514,6 +514,22 @@ def running_seconds(events: Iterable[tuple[float, str]], start: float, end: floa
     return max(total, 0.0)
 
 
+def operation_qty(wo_qty, track_semi_finished_goods=0, output_qty=0) -> float:
+    """The quantity a Work Order Operation's time_in_mins is planned for (ERPNext's get_operation_qty): the operation's
+    output quantity when semi-finished goods are tracked, else the Work Order quantity."""
+    if int(track_semi_finished_goods or 0) and float(output_qty or 0) > 0:
+        return float(output_qty)
+    return float(wo_qty or 0)
+
+
+def routing_ict(time_in_mins, op_qty) -> float | None:
+    """Ideal seconds per unit from the routing (2026-12-08, the rule of mes_oee.plant.job_card_ideal_s). Job Card
+    time_required / for_quantity is not used first: ERPNext lowers a later Job Card's for_quantity by the units lost
+    upstream but keeps time_required for the full quantity, which overstates the ideal."""
+    mins, qty = float(time_in_mins or 0), float(op_qty or 0)
+    return mins * 60 / qty if mins > 0 and qty > 0 else None
+
+
 def units_time_allows(run_s: float, ideal_cycle_s: float, *, tol_fraction: float = SPEED_TOLERANCE_FRACTION,
                       tol_seconds: float = SPEED_TOLERANCE_SECONDS) -> int | None:
     """Whole units that fit in `run_s` seconds of running at the ideal cycle time (Performance <= 100 %), with a

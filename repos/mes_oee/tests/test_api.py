@@ -36,7 +36,19 @@ class FakeDB:
                  "time_required": 0, "for_quantity": 0, "process_loss_qty": 2, "log": "L1",
                  "from_time": datetime(2026, 12, 1, 8), "to_time": datetime(2026, 12, 1, 12), "completed_qty": 198}],
             "tabDowntime Entry": [],
+            # F0: rejects come from confirmed defect reports on the product (2 scrapped). The material defect, the
+            # unconfirmed one and the Use As Is one are not rejects.
+            "tabMES Defect Report": [
+                {"name": "D1", "job_card": "JC-1", "item_code": "FG-DRL-01", "qty_affected": 2, "status": "Accepted",
+                 "disposition": "Scrap"},
+                {"name": "D2", "job_card": "JC-1", "item_code": "RM-STEEL", "qty_affected": 5, "status": "Accepted",
+                 "disposition": "Scrap"},
+                {"name": "D3", "job_card": "JC-1", "item_code": "FG-DRL-01", "qty_affected": 3, "status": "Reported",
+                 "disposition": ""},
+                {"name": "D4", "job_card": "JC-1", "item_code": "FG-DRL-01", "qty_affected": 4, "status": "Resolved",
+                 "disposition": "Use As Is"}],
         }
+        self.doctypes = {"OEE Settings", "MES Defect Report"}
         self.values = {}
 
     def sql(self, query, values=None, as_dict=False):
@@ -50,7 +62,7 @@ class FakeDB:
         return (doctype, column) in self.columns
 
     def exists(self, doctype, name=None):
-        return doctype == "DocType" and name == "OEE Settings"
+        return doctype == "DocType" and name in self.doctypes
 
     def get_value(self, doctype, filters, *a, **k):
         return self.values.get(doctype)
@@ -107,6 +119,11 @@ def make_frappe():
     settings.get = lambda k: getattr(settings, k, None)
     fr.get_cached_doc = lambda dt: settings
     fr.log_error = mock.Mock()
+    fr.hooks = {}
+    fr.get_hooks = lambda name=None, *a, **k: list(fr.hooks.get(name, []))
+    fr.attrs = {}
+    fr.get_attr = lambda path: fr.attrs[path]
+    fr.settings = settings
     return fr, utils
 
 
@@ -145,6 +162,51 @@ class APITest(unittest.TestCase):
         self.assertTrue(out["engine_version"])
         self.assertEqual(out["downtime_pareto"][0]["label"], "No job card running")
         self.assertEqual({d for d, _ in self.frappe.permission_checks}, {"Workstation", "Job Card", "Downtime Entry"})
+
+    def test_quality_from_defect_reports(self):
+        # JC-1 process loss is 2 in the fake; set it to 7 to prove the defect source ignores it
+        self.frappe.db.rows["tabJob Card Time Log"][0]["process_loss_qty"] = 7
+        out = self.api.get_oee(days=1)
+        self.assertEqual(out["reject_source"], "MES Defect Report")
+        self.assertEqual(out["plant"]["rejected_units"], 2)
+        self.assertAlmostEqual(out["plant"]["quality"], 198 / 200)
+        self.assertIn("MES Defect Report", out["definitions"]["quality"])
+        q, v = next(x for x in self.frappe.db.queries if "MES Defect Report" in x[0])
+        self.assertEqual(v["jcs"], ("JC-1",))
+
+    def test_quality_from_process_loss_setting(self):
+        self.frappe.settings.reject_source = "Job Card process loss"
+        self.frappe.db.rows["tabJob Card Time Log"][0]["process_loss_qty"] = 7
+        out = self.api.get_oee(days=1)
+        self.assertEqual(out["reject_source"], "Job Card process loss")
+        self.assertAlmostEqual(out["plant"]["quality"], 198 / 205)
+        self.assertFalse(any("MES Defect Report" in q for q, _ in self.frappe.db.queries))
+
+    def test_quality_falls_back_without_mes_schema(self):
+        self.frappe.db.doctypes.discard("MES Defect Report")
+        out = self.api.get_oee(days=1)
+        self.assertEqual(out["reject_source"], "Job Card process loss")
+        self.assertAlmostEqual(out["plant"]["quality"], 198 / 200)
+
+    def test_real_clock_without_clock_hook(self):
+        self.assertEqual(self.api._now(), NOW)
+
+    def test_clock_hook_supplies_the_window_clock(self):
+        sim = datetime(2026, 12, 5, 10, 30, 15, 999)
+        self.frappe.hooks["mes_oee_clock"] = ["simapp.clock.now"]
+        self.frappe.attrs["simapp.clock.now"] = lambda: sim
+        self.assertEqual(self.api._now(), sim.replace(microsecond=0))
+        self.assertEqual(self.api.get_oee(days=1)["window"]["to_date"], "2026-12-05")
+
+    def test_clock_hook_none_or_failing_falls_back(self):
+        self.frappe.hooks["mes_oee_clock"] = ["a.none", "b.boom"]
+        self.frappe.attrs["a.none"] = lambda: None
+        self.frappe.attrs["b.boom"] = mock.Mock(side_effect=RuntimeError("no session"))
+        self.assertEqual(self.api._now(), NOW)
+
+    def test_engine_does_not_name_the_simulator(self):
+        with open(os.path.join(ROOT, "mes_oee", "api.py"), encoding="utf-8") as fh:
+            self.assertNotIn("erpsim", fh.read())
 
     def test_days_window_and_explicit_dates(self):
         out = self.api.get_oee(days="7")

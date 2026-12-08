@@ -16,12 +16,22 @@ How ERPNext data is mapped (decisions recorded in docs/OEE-ARCHITECTURE-ASSESSME
   lowest precedence, so a Downtime Entry covering the same time wins (and an OEE Downtime Rule can
   make that entry's reason planned, e.g. "No Work Scheduled").
 * **Output** = Job Card Time Log ``completed_qty`` (good units), spread evenly over the log.
-  Job Card ``process_loss_qty`` is the rejected count, placed at the end of the Job Card's last
-  log. Total units = good + rejected.
+  The rejected count is placed at the end of the Job Card's last log. Total units = good + rejected.
+  Where rejects come from is OEE Settings ``reject_source`` (F0, 2026-12-08):
+  ``MES Defect Report`` (default): confirmed defect reports on the Job Card's product with disposition
+  Scrap or Rework (``rejects_from_defects``). ERPNext's ``process_loss_qty`` is planned qty minus what was
+  made, so a short job is not scrap and upstream scrap is not this machine's reject.
+  ``Job Card process loss``: Job Card ``process_loss_qty`` (the behaviour before F0).
+  A reject from a defect report is placed at the time it happened when that is known (2026-12-08:
+  ``reject_time``, report or review time inside the Job Card's time-log span), so a Job Card spanning several
+  days does not put every reject on its last day; otherwise at the end of the Job Card's last log.
 * **Downtime** = ERPNext Downtime Entry (workstation, from/to time, stop reason).
 * **Ideal cycle time** = OEE Cycle Standard (workstation + item, effective-dated). Optionally,
-  when no standard exists for a workstation + item, Job Card ``time_required`` / ``for_quantity``
-  (the BOM operation time) is used and reported as ``standard_source = "BOM operation time"``.
+  when no standard exists for a workstation + item, the routing time per unit (the BOM operation time) is used and
+  reported as ``standard_source = "BOM operation time"``: the Work Order Operation's ``time_in_mins`` / the quantity
+  it was planned for (``job_card_ideal_s``), else Job Card ``time_required`` / ``for_quantity``. (2026-12-08: Job
+  Card ``for_quantity`` drops when units are lost upstream while ``time_required`` keeps the time for the full
+  quantity, so ``time_required`` / ``for_quantity`` overstated the ideal and Performance read over 100 %.)
 """
 
 from __future__ import annotations
@@ -36,6 +46,11 @@ from .engine.config import CycleStandard, DowntimeRule, OEEConfig
 from .engine.events import MANUAL, RUNNING, STATE, STOPPED, UNIT, Issue, MachineEvent
 
 IDLE_REASON = "No job card running"
+REJECT_DEFECTS = "MES Defect Report"
+REJECT_PROCESS_LOSS = "Job Card process loss"
+# A defect counts as a reject once a supervisor confirmed it and decided the unit is not first-pass good.
+REJECT_STATUSES = ("Accepted", "Rework Required", "Resolved")
+REJECT_DISPOSITIONS = ("Scrap", "Rework")
 SRC_STANDARD = "OEE Cycle Standard"
 SRC_BOM = "BOM operation time"
 FAR_PAST = date(2000, 1, 1)
@@ -76,6 +91,66 @@ def to_date(v: Any) -> date:
 
 def days_between(d0: date, d1: date) -> list[date]:
     return [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
+
+
+# --------------------------------------------------------------------------- rejects
+def reject_source(settings: dict) -> str:
+    v = (settings or {}).get("reject_source")
+    return v if v in (REJECT_DEFECTS, REJECT_PROCESS_LOSS) else REJECT_DEFECTS
+
+
+def is_reject(defect: dict) -> bool:
+    return defect.get("status") in REJECT_STATUSES and defect.get("disposition") in REJECT_DISPOSITIONS
+
+
+def rejects_from_defects(logs: list[dict], defects: Iterable[dict]) -> list[dict]:
+    """Replace each time-log row's ``process_loss_qty`` with the Job Card's rejects from MES Defect Reports.
+
+    A defect counts when it is on the Job Card, its item is the Job Card's product (a defect on a consumed
+    material is not this operation's reject) and ``is_reject``. Rejects are units made in addition to the
+    good quantity the operator reported (the shopfloor reports good units only).
+
+    When (2026-12-08): each row also gets ``reject_times`` = [(time, qty)] per defect, so ``build_events`` puts a
+    reject in the shift where it happened instead of at the end of the Job Card's last log (a Job Card that runs
+    over several days otherwise loads every reject onto its last day, and that day's Performance and Quality are
+    wrong although the totals are right). The time is the first of ``creation`` (reported) and ``reviewed_on``
+    (confirmed) that lies inside the Job Card's time-log span (``jc_first`` / ``jc_last`` on the rows when given,
+    else the rows' own span); a defect with neither inside it has no time and stays at the end of the last log."""
+    product = {r.get("job_card"): r.get("item_code") for r in logs if r.get("job_card")}
+    span: dict[str, list] = {}
+    for r in logs:
+        s, e = to_dt(r.get("from_time")), to_dt(r.get("to_time")) or to_dt(r.get("from_time"))
+        if r.get("job_card") and s is not None:
+            sp = span.setdefault(r["job_card"], [s, e])
+            sp[0], sp[1] = min(sp[0], s), max(sp[1], e)
+    for r in logs:                      # the whole Job Card's span when the reader gives it (api.load_inputs)
+        first, last = to_dt(r.get("jc_first")), to_dt(r.get("jc_last"))
+        if r.get("job_card") and first is not None and last is not None:
+            span[r["job_card"]] = [first, last]
+    rej: dict[str, float] = defaultdict(float)
+    times: dict[str, list] = defaultdict(list)
+    for d in defects:
+        jc = d.get("job_card")
+        if jc in product and d.get("item_code") == product[jc] and is_reject(d):
+            q = float(d.get("qty_affected") or 0)
+            rej[jc] += q
+            at = reject_time(d, span.get(jc))
+            if at is not None:
+                times[jc].append((at, q))
+    return [dict(r, process_loss_qty=rej.get(r.get("job_card"), 0.0),
+                 reject_times=sorted(times.get(r.get("job_card"), []))) for r in logs]
+
+
+def reject_time(defect: dict, span: list | None) -> datetime | None:
+    """When a reject happened: the first of creation / reviewed_on inside the Job Card's [first log start, last log
+    end], else None (unknown: placed at the end of the Job Card's last log)."""
+    if not span:
+        return None
+    for key in ("creation", "reviewed_on"):
+        t = to_dt(defect.get(key))
+        if t is not None and span[0] <= t <= span[1]:
+            return t
+    return None
 
 
 # --------------------------------------------------------------------------- shift
@@ -173,16 +248,25 @@ def build_events(workstation: str, logs: list[dict], range_start: datetime,
         for i in range(n):
             ts = start + timedelta(seconds=span * (i + 1) / n)
             ev(UNIT, ts, f"{jc}:{row.get('log')}:{i}", row.get("work_order"),
-               item_code=item, good=True, seq=f"{jc}:{row.get('log')}:{i}")
+               item_code=item, good=True, seq=f"{jc}:{row.get('log')}:{i}",
+               ideal_cycle_time_s=row.get("unit_ideal_s"))
 
     for jc, (end, row) in last_end.items():
         loss = float(row.get("process_loss_qty") or 0)
         n = int(round(loss))
         if abs(loss - n) > 1e-6:
             issues.append(Issue("FRACTIONAL_QTY", f"{jc} process loss {loss:g}; counted as {n}", "warning", jc))
-        for i in range(n):
-            ev(UNIT, end, f"{jc}:LOSS:{i}", row.get("work_order"),
-               item_code=row.get("item_code"), good=False, seq=f"{jc}:LOSS:{i}")
+        # rejects with a known time go where they happened (rejects_from_defects); the rest at the last log's end
+        placed: list = []
+        for at, q in row.get("reject_times") or []:
+            placed += [to_dt(at)] * max(int(round(float(q))), 0)
+        # the Job Card's real last log end when known: it may lie outside this window, and then so do its rejects
+        last = to_dt(row.get("jc_last")) or end
+        placed = placed[:n] + [last] * max(n - len(placed), 0)
+        for i, ts in enumerate(placed):
+            ev(UNIT, ts, f"{jc}:LOSS:{i}", row.get("work_order"),
+               item_code=row.get("item_code"), good=False, seq=f"{jc}:LOSS:{i}",
+               ideal_cycle_time_s=row.get("unit_ideal_s"))
 
     intervals.sort()
     merged: list[list[datetime]] = []
@@ -218,6 +302,34 @@ def _flag(settings: dict, key: str, default: bool) -> bool:
     return default if v in (None, "") else bool(int(v))
 
 
+def job_card_ideal_s(jc: dict) -> float | None:
+    """Ideal seconds per unit from the routing, for a Job Card row.
+
+    ``op_time_mins`` / ``op_qty`` (the Work Order Operation's planned minutes and the quantity they are for, as
+    ERPNext's ``get_operation_qty``: the Work Order quantity, or the operation's output quantity when semi-finished
+    goods are tracked) when the reader gives them. Else Job Card ``time_required`` / ``for_quantity``, which ERPNext
+    sets at the same rate but whose ``for_quantity`` later drops by the units lost upstream while ``time_required``
+    stays (2026-12-08: the oven read 225 s per unit for a 180 s routing). None when neither is known."""
+    for mk, qk in (("op_time_mins", "op_qty"), ("time_required", "for_quantity")):
+        mins, qty = float(jc.get(mk) or 0), float(jc.get(qk) or 0)
+        if mins > 0 and qty > 0:
+            return mins * 60 / qty
+    return None
+
+
+def unit_ideals(logs: list[dict], sources: dict[tuple[str, str], str]) -> list[dict]:
+    """Give each time-log row ``unit_ideal_s``, the ideal of the units it made, when its workstation + item has no
+    OEE Cycle Standard (``sources`` from ``build_config`` says SRC_BOM): its own Job Card's routing time
+    (``job_card_ideal_s``). 2026-12-08 (owner: "Yes, per operation"): one item run through several operations on one
+    machine (P1-IMM-01: moulding 120 s, overmoulding 48 s) was measured against the fastest of them for every unit.
+    An OEE Cycle Standard still applies to every operation of its workstation + item."""
+    out = []
+    for r in logs:
+        ideal = job_card_ideal_s(r) if sources.get((r.get("workstation"), r.get("item_code"))) == SRC_BOM else None
+        out.append(dict(r, unit_ideal_s=ideal))
+    return out
+
+
 def build_config(settings: dict, standards: list[dict], rules: list[dict],
                  job_cards: list[dict]) -> tuple[OEEConfig, dict[tuple[str, str], str]]:
     """Engine config + where each (workstation, item) standard came from."""
@@ -235,14 +347,13 @@ def build_config(settings: dict, standards: list[dict], rules: list[dict],
         derived: dict[tuple[str, str], float] = {}
         for jc in job_cards:
             key = (jc.get("workstation"), jc.get("item_code"))
-            mins, qty = float(jc.get("time_required") or 0), float(jc.get("for_quantity") or 0)
-            if not all(key) or key in source or mins <= 0 or qty <= 0:
+            ct = job_card_ideal_s(jc)
+            if not all(key) or key in source or ct is None:
                 continue
-            ct = mins * 60 / qty
             derived[key] = min(ct, derived.get(key, ct))     # fastest planned rate = the ideal
         for (ws, item), ct in derived.items():
             cs.append(CycleStandard(ws, item, ct, FAR_PAST, None, False,
-                                    "derived from Job Card time_required / for_quantity"))
+                                    "derived from the routing time per unit"))
             source[(ws, item)] = SRC_BOM
     dr = [DowntimeRule(r["reason"], bool(int(r.get("planned") or 0)),
                        float(r["max_planned_minutes"]) if r.get("max_planned_minutes") else None,
@@ -402,6 +513,7 @@ def compute_oee(*, from_date: date, to_date: date, as_of: datetime, workstations
     for r in logs:
         jc_rows.setdefault(r.get("job_card"), r)
     cfg, sources = build_config(settings, standards, rules, list(jc_rows.values()))
+    logs = unit_ideals(logs, sources)
 
     hours_by_ws: dict[str, list[dict]] = defaultdict(list)
     for h in working_hours:

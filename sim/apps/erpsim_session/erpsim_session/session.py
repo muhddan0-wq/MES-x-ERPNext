@@ -290,13 +290,17 @@ def start(name: str) -> dict:
         doc.started_at = now
         doc.stopped_at = None
         from erpsim_session import machine                    # planned idle until each machine's first job
-        if not doc.sim_start_time:                            # never replay time already recorded on the machines
-            doc.sim_start_time = ms.default_sim_start(now, machine.recorded_until(sel["workstations"]))
+        if not doc.sim_start_time:                            # never replay time already recorded in the plant
+            # 2026-12-08: plant-wide, not just this session's machines. The MES reports by date, so two sessions that
+            # simulate the same dates on different machines would be mixed in one plant figure.
+            doc.sim_start_time = ms.default_sim_start(
+                now, machine.recorded_until(frappe.get_all("Workstation", pluck="name")))
         doc.sim_elapsed_seconds = 0
         doc.sim_time = doc.sim_start_time
         doc.last_error = None
         state = build_production_state(sel, now, doc.sim_start_time)
         machine.open_initial_entries(doc.name, state, doc.sim_start_time)
+        machine.open_unscheduled_entries(doc.name, state, doc.sim_start_time)
         doc.production_state = json.dumps(state, default=str)
         doc = _step(doc, sm.RUNNING, "started", now=now)
     except Exception as e:
@@ -326,6 +330,12 @@ def _close_machine_mirrors(doc, why: str) -> None:
     from erpsim_session import machine, workflow
     state = frappe.parse_json(doc.production_state) if doc.production_state else {}
     changed = bool(doc.sim_time and workflow.close_at_stop(doc.name, state, doc.sim_time, why).get("at"))
+    if doc.sim_time and state.get("not_scheduled"):       # 2026-12-08: the plant's machines outside the session
+        try:
+            state["not_scheduled_closed"] = machine.close_unscheduled_entries(doc.name, state, doc.sim_time, why)
+        except Exception as e:                             # never blocks the stop, as close_at_stop
+            state.setdefault("warnings", []).append(f"could not close the not-scheduled Downtime Entries: {e}")
+        changed = True
     if machine.close_open_mirrors(state, f"Simulation session {doc.name} {why}.") or changed:
         doc.production_state = json.dumps(state, default=str)
 

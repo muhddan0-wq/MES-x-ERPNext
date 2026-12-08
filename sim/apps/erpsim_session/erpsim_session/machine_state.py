@@ -59,6 +59,8 @@ CAUSE_LABELS: dict[str, str] = {
     "quality_released": "Quality hold released",
     # -> IDLE
     "no_work": "No work scheduled", "operator_break": "Operator break",
+    "scheduled_break": "Outside working hours (break or end of shift)",
+    "unit_wont_fit": "Too close to a break or shift end to start a unit",
     "operator_unavailable": "Operator unavailable", "job_complete": "Job complete",
     "setup_cancelled": "Setup cancelled", "power_on": "Powered on", "shift_start": "Shift start",
     # -> DOWN
@@ -93,7 +95,8 @@ CAUSE_LABELS: dict[str, str] = {
 # --------------------------------------------------------------------------------------------------
 TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
     # from RUNNING
-    (RUNNING, IDLE): frozenset({"no_work", "operator_break", "operator_unavailable", "job_complete"}),
+    (RUNNING, IDLE): frozenset({"no_work", "operator_break", "operator_unavailable", "job_complete",
+                                "scheduled_break", "unit_wont_fit"}),
     (RUNNING, DOWN): FAULTS,
     (RUNNING, SETUP): SETUP_CAUSES,
     (RUNNING, STARVED): frozenset({"material_shortage", "upstream_stopped", "missing_component"}),
@@ -253,6 +256,19 @@ OEE_CATEGORY: dict[str, str] = {
 #   OFFLINE: not scheduled.  SETUP: planned, up to the setup allowance; the excess is a loss (mes_oee rule),
 #   except an adjustment after a quality hold, which is always a loss.
 PLANNED_IDLE_CAUSES = frozenset({"no_work", INITIAL_CAUSE})
+# Calendar (2026-12-08): the generator follows the plant's working calendar (Workstation Working Hours, else OEE
+# Settings' default shift). At a break or the end of a shift a running machine goes IDLE/scheduled_break (its Job
+# Card pauses) and back to RUNNING when the next working period starts. That time is outside planned production in
+# mes_oee (a break between working-hour rows, or outside the shift), so it is planned here too, and no Downtime
+# Entry is written for it: the calendar already says it is not working time.
+SCHEDULED_BREAK = "scheduled_break"
+CALENDAR_IDLE_CAUSES = frozenset({SCHEDULED_BREAK})
+# Owner choice 2026-12-08 ("Yes, change the sim"): a machine does not start a unit it cannot finish before the next
+# break or the end of the shift; it stands IDLE/unit_wont_fit until then. That is working time with no Job Card
+# running, an idle loss in mes_oee ("No job card running"), so it is unplanned here too and, like job_complete, no
+# Downtime Entry is written. Without it a unit started at 16:56 and finished at 08:03 the next working day credits a
+# whole unit to the morning, and that day's Performance goes over 100 %.
+UNIT_WONT_FIT = "unit_wont_fit"
 UNPLANNED_SETUP_CAUSES = frozenset({"adjustment"})
 DEFAULT_SETUP_ALLOWANCE_MIN = 30.0
 
@@ -284,7 +300,7 @@ def oee_downtime_rules(setup_allowance_minutes: float = DEFAULT_SETUP_ALLOWANCE_
             continue
         for cause in entry_causes(state):
             planned = (state == OFFLINE or (state == SETUP and cause not in UNPLANNED_SETUP_CAUSES)
-                       or (state == IDLE and cause in PLANNED_IDLE_CAUSES))
+                       or (state == IDLE and cause in PLANNED_IDLE_CAUSES | CALENDAR_IDLE_CAUSES))
             rules.append({"reason": oee_reason(state, cause), "planned": planned,
                           "max_planned_minutes": float(setup_allowance_minutes) if state == SETUP and planned else None,
                           "category": OEE_CATEGORY[state]})

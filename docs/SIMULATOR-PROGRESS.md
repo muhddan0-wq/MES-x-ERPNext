@@ -1904,3 +1904,141 @@ categories are a fixed list, so the two rules use "No Work". Then `erpsim.py sna
 - The plant line still covers all 13 shop-floor workstations; machines outside the session stay "No job card running".
 - Back-dating to the shift start assumes the machine had no work before the session.
 - Nothing committed.
+
+## 2026-12-08: the simulator follows the plant's working calendar (MES OEE = sim console OEE, Performance ≤ 100 %)
+
+**Why.** The owner saw the sim MES Plant Dashboard (8082) and the sim console disagree, with Performance well over
+100 % on several machines (P1-SAB-02 1,220 %, P1-WND-01 327 %, P1-IMM-01 225 %). Causes, measured on the sim:
+1. **Working calendar.** Every P1 workstation works 08:00–12:00 and 13:00–17:00. mes_oee measures each day inside that
+   shift, with 12:00–13:00 as a planned break; the generator ran machines straight through lunch and the night. Units
+   made during the break still counted, its running time did not: P1-IMM-01 made 10 units in 12:28–13:03 and was
+   credited with 213 s of running (13:00:00–13:03:33) → 225 %. Work done at night fell outside every shift.
+2. **Window.** The console reports one session; the MES reports "Today" / "7 days" by date. After a session ended the
+   MES fell back to the real clock (2026-12-08) and showed other data.
+3. **Overlapping sessions.** A session's start only avoided time recorded on its own machines, so three sessions
+   simulated 11–15 Dec on different machines and the MES plant figure mixed them.
+4. **Machines outside the session.** The MES plant line covers every workstation; those not in the session were
+   "No job card running" all day (pending item of 2026-12-07).
+
+**What changed (sim side only; mes_oee unchanged, Performance still never capped).**
+- `calendar_rules.py` (new, pure): working periods in session seconds (shift minus breaks, starts rounded up, ends
+  down), `WorkCalendar.next_work / start_for / advance`.
+- `work_calendar.py` (new): the day shifts from Workstation Working Hours / OEE Settings default shift / holidays,
+  through `mes_oee.plant.shift_for_day` itself, so the sim and the MES cannot drift apart.
+- `generator_rules`: with a calendar in the inputs, running time only advances inside working periods. An operation
+  starts at a working second and its setup is not split by a break; at a break or shift end the machine goes
+  `IDLE/scheduled_break` (the existing hook pauses the Job Card) and `RUNNING/production_start` at the next period.
+  Without a calendar the plan is unchanged (same plan hash). `generator._build` stores the calendar in the inputs;
+  re-plans carry it.
+- `machine_state`: new cause `scheduled_break` (RUNNING → IDLE), planned in the sim's DowntimeRules, no Downtime Entry
+  (mes_oee reads breaks from the working hours).
+- `oee_feed.calculate` / `oee.oee`: each machine is measured per day shift clipped to the session window, breaks
+  planned (the same windows as mes_oee). New `reconciliation.mes` (`oee.mes_alignment`): mes_oee's own
+  `load_inputs` + `compute_oee` over the session's dates and machines, compared per machine and plant; fails above
+  0.5 points or when either side reads Performance over 100 %. API `oee_alignment`, CLI `simsession.py oee-align`
+  (exit 1 when not aligned), a tag on the console's OEE card.
+- `session.start`: the default simulation start avoids time recorded on *any* workstation (plant-wide), so sessions
+  never overlap in dates. Machines outside the session get a planned "Machine not scheduled" Downtime Entry from that
+  day's shift start until the session stops (`machine.open_unscheduled_entries` / `close_unscheduled_entries`).
+- `clock.sim_now` with no session running: the last simulated time the last session did anything (its last machine or
+  workflow event), so the MES "Today" is the day the simulator last produced.
+
+**Tests.** Sim unit tests 210/210 (15 new in `tests/test_calendar.py`; `test_planned_idle_mapping` exempts the
+calendar cause).
+
+**Applied on the sim (2026-12-08, owner: "Calendar-aware simulator").** Files copied into `erpsim-bench-1` and
+`erpsim-runner-1` (both held HEAD versions of these files before; F0's `workflow.py` / `hooks.py` untouched); runner
+restarted. No image rebuild, no reset by this work.
+- Run 1, `SIM-20261208-144750-B0D490`: 3 Work Orders on 7 machines from 2026-12-15 11:15, breakdown_prone seed 3,
+  124 steps. P1-MAS-01's Job Card time log stops at 12:00:00 and resumes at 13:00:00. `oee-align`: **ALIGNED**, plant
+  A 76.6 / P 85.0 / Q 100.0 / OEE 65.1 % on both sides, every machine equal.
+- Run 2, `SIM-20261208-145133-9BE228`: 4 Work Orders on 9 machines from 2026-12-18 15:30 (end of shift, the night,
+  the weekend in the Holiday List, Monday), quality_problem seed 5, 121 steps. `oee-align`: **ALIGNED**, plant A 91.1
+  / P 86.7 / Q 89.6 / OEE 70.7 % on both sides; no machine above 100 %.
+- The sim was left with these two COMPLETED sessions (and two IDLE ones from the first create attempts) for the owner
+  to look at; not reset.
+
+### For the owner (pending)
+- ~~A single-day MES reading can still exceed 100 % early in a day~~ (21 Dec: P1-MAS-01 181 %, then 121 %): a unit
+  started before the night and finished the next morning was credited wholly to the morning. Fixed in the sim, below.
+- Nothing committed.
+
+### mes_oee: rejects go where they happened (2026-12-08, owner: "Yes, after F0")
+The other half of the 181 %: a reject was placed at the end of the Job Card's last time log *in the window asked
+for*, because `api.load_inputs` reads only the window's logs. A Job Card running 18 -> 21 Dec put its one reject on
+18 Dec in an 18 Dec view **and** on 21 Dec in a 21 Dec view (counted twice across days; both reject sources).
+- `api.load_inputs`: each time-log row also carries its Job Card's whole span (`jc_first`, `jc_last`, two correlated
+  subqueries on `parent`; no extra query). The defect query also reads `creation`, `reviewed_on`.
+- `plant.rejects_from_defects`: each row gets `reject_times` = [(time, qty)]; `plant.reject_time` takes the first of
+  `creation` / `reviewed_on` inside the Job Card's span. On the sim `creation` is wall-clock time (outside the span),
+  so `reviewed_on` (sim time) is the one used.
+- `plant.build_events`: timed rejects at their time; the rest at the Job Card's real last log end (`jc_last`), which
+  may lie outside the window, and then they are not counted in it.
+- Tests: `tests/test_plant.py` `RejectTimingTest` (7). mes_oee 91/91 OK.
+- Live (files copied into `erpsim-bench-1` and `erpsim-runner-1`): P1-MAS-01 18 Dec 7 good + 1 reject (Q 87.5 %),
+  21 Dec 2 good + 0 rejects (Q 100 %, was 66.7 %). `simsession.py oee-align` on both runs: still ALIGNED.
+- These edits are in F0's uncommitted mes_oee files (`api.py`, `plant.py`, `tests/test_plant.py`).
+
+### The sim does not start a unit it cannot finish before a break (2026-12-08, owner: "Yes, change the sim")
+Before, the planner split a unit across a break or a night (the calendar's `advance`); the day it finished got the
+whole unit and only the last part of its running time, so that day's Performance went over 100 % (P1-MAS-01: started
+18 Dec 16:56, paused 17:00, done 21 Dec 08:03: 121 % on 21 Dec).
+- `generator_rules._operation_steps`: before each unit (`fit_unit`), if the unit's cycle does not fit in what is left
+  of the working period, the machine goes IDLE/`unit_wont_fit` and back to RUNNING/`production_start` at the next
+  period where it fits (`calendar_rules.WorkCalendar.start_for`). A stop (breakdown, hold, ...) can still carry a unit
+  past a break; that is rare and real.
+- `machine_state`: new cause `unit_wont_fit` on RUNNING -> IDLE. It is working time with no Job Card running, an idle
+  loss in mes_oee ("No job card running"), so it is **unplanned** in the sim too and writes no Downtime Entry (like
+  `job_complete`). Availability carries the few minutes lost before each break instead of Performance going over 100 %.
+- Tests: `test_calendar.PlannerWithCalendar.test_a_unit_is_never_split_by_a_break` (each working period's Performance
+  is the speed factor; fails on the old planner: 87.5 % in the first period); two calendar tests now accept either
+  pause cause. Sim suite 211/211 OK.
+- Live: SIM-20261208-151007-3FA027 (4 WOs, 9 machines, from Mon 28 Dec 15:30, quality_problem seed 5, 121 steps, then
+  stopped). P1-WND-01 waited 16:57:02 -> 17:00 and P1-SAB-01 16:58:08 -> 17:00 instead of splitting a unit.
+  `oee-align`: every machine equal on both sides (plant A 67.9, P 88.2, Q 89.5, OEE 53.6).
+
+### mes_oee: the ideal cycle is the routing time per unit (2026-12-08, owner: "Yes, fix mes_oee")
+`oee-align` on the run above reported P1-OVN-01 at 112.5 % on **both** sides. When no OEE Cycle Standard exists,
+mes_oee took the ideal cycle as Job Card `time_required` / `for_quantity`. ERPNext creates a Job Card with
+`time_required` = Work Order Operation `time_in_mins` / operation qty x Job Card qty, but later lowers a downstream Job
+Card's `for_quantity` by the units lost upstream (oven: 8 instead of 10) and keeps `time_required` (30 min for 10), so
+the ideal became 225 s instead of 180 s (BOM: 3 min per unit) and Performance read 25 % high. The same effect gave
+exactly 100 % (instead of the sim's 90 %) on P1-OVN-01 and P1-TST-01 in the 18 Dec run.
+- `repos/mes_oee/mes_oee/plant.py`: `job_card_ideal_s(row)`: Work Order Operation `op_time_mins` / `op_qty` first, else
+  `time_required` / `for_quantity`; `build_config` uses it (still the fastest per workstation + item).
+- `repos/mes_oee/mes_oee/api.py`: the time-log query left-joins the Work Order and the Job Card's Work Order Operation
+  (`operation_id`) for `op_time_mins` and `op_qty` (ERPNext's `get_operation_qty`: `output_qty` when semi-finished
+  goods are tracked, else the Work Order qty).
+- Sim, the same rule everywhere: `workflow_rules.operation_qty` / `routing_ict` (pure); `workflow.routing` and
+  `workflow.ideal_cycle` (the speed guard); `generator.snapshot` (the planner's unit time); `oee.py` adds the routing
+  fields to the Job Cards it feeds to `mes_oee.plant.build_config` through `oee_feed.job_card_rows`.
+- Tests: mes_oee `IdealCycleFromRoutingTest` (93/93 OK); sim `test_oee` routing tests (213/213 OK).
+- Live (files in `erpsim-bench-1` and `erpsim-runner-1`): `oee-align` ALIGNED on all three runs; P1-OVN-01 90.0 % on
+  both sides (was 112.5 %). MES per day on 28 and 29 Dec: no machine over 100 %, P 90 % everywhere but P1-IMM-01.
+  Data written before today's sim change (P1-MAS-01 on 21 Dec, 121 %) keeps its split unit.
+
+### mes_oee: each operation has its own ideal cycle (2026-12-08, owner: "Yes, per operation")
+P1-IMM-01 runs two operations of one item (SA-HSG-RH: moulding 120 s, overmoulding 48 s per unit). The ideal was one
+per workstation + item, the fastest, so every moulded unit was measured against 48 s (P 40-50 %).
+- `repos/mes_oee/mes_oee/engine/calc.py`: a UNIT event may carry its own `ideal_cycle_time_s`; the engine sums the
+  ideal per unit (`ItemOutput.ideal_sum_s`, `good_ideal_sum_s`) and reports the item's average. Units without one use
+  the standard exactly as before.
+- `plant.unit_ideals`: each time-log row gets its Job Card's routing ideal (`job_card_ideal_s`) when its workstation +
+  item has no OEE Cycle Standard (an OEE Cycle Standard still applies to every operation); `build_events` puts it on
+  the row's units and rejects. `compute_oee` and `board.compute_board` both use it. Rows with no routing fall back to
+  the fastest (`build_config`, unchanged).
+- Sim: `oee_feed.calculate` gives each produced unit its Job Card's ideal through the same `plant.unit_ideals`, matched
+  by (Work Order, operation idx); `workflow.routing` also returns the operation idx.
+- Tests: mes_oee `IdealCyclePerOperationTest` (96/96 OK); sim `test_oee` per-operation test (214/214 OK).
+- Live: `oee-align` ALIGNED on all three runs; P1-IMM-01 90.0 % (was 50.3 %) and 90.0 % in the 18 Dec run (was
+  43.8 %); every machine of every run now reads its run's speed factor (90 %, the 15 Dec run 85 %). MES day view
+  28/29 Dec: no machine over 100 %.
+
+### Sim console: a stopped session's OEE was not re-read (2026-12-08)
+The owner still saw P1-OVN-01 at 112.5 % on the console after the fix: the console re-reads OEE only when an event
+arrives or while the clock runs, so a stopped session kept the figure the page first loaded. `www/sim-console.html`
+now also re-reads it every 30th poll (1 min). The API itself returned 90.0 %.
+
+### For the owner (pending, continued)
+- The 7-day view still counts days with no session at all (e.g. after a reset) as "No job card running".
+

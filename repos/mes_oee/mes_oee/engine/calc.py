@@ -67,6 +67,11 @@ class ItemOutput:
     good: int = 0
     ideal_cycle_time_s: float | None = None
     standard_is_assumption: bool = False
+    # 2026-12-08: a unit may carry its own ideal (payload ``ideal_cycle_time_s``, e.g. its operation's routing time
+    # when one item runs several operations on a machine). Then the ideal times are summed per unit and
+    # ``ideal_cycle_time_s`` is their average. None: every unit used ``ideal_cycle_time_s`` (the behaviour before).
+    ideal_sum_s: float | None = None
+    good_ideal_sum_s: float | None = None
 
     @property
     def rejected(self) -> int:
@@ -74,9 +79,19 @@ class ItemOutput:
 
     @property
     def ideal_time_s(self) -> float | None:
+        if self.ideal_sum_s is not None:
+            return self.ideal_sum_s
         if self.ideal_cycle_time_s is None:
             return None
         return self.ideal_cycle_time_s * self.total
+
+    @property
+    def good_ideal_time_s(self) -> float | None:
+        if self.good_ideal_sum_s is not None:
+            return self.good_ideal_sum_s
+        if self.ideal_cycle_time_s is None:
+            return None
+        return self.ideal_cycle_time_s * self.good
 
 
 @dataclass
@@ -338,6 +353,8 @@ def calculate_oee(machine: str, window_start: datetime, window_end: datetime,
     items: dict[str, ItemOutput] = {}
     cycle_times: list[dict[str, Any]] = []
     missing_std: set[str] = set()
+    std_of: dict[str, float | None] = {}      # item -> its standard (None: none configured)
+    per_unit: set[str] = set()                # items where some unit carried its own ideal
     run_segments = [s for s in segments if s.category == RUN]
     last_unit_by_item: dict[str, tuple[datetime, int]] = {}
     outside = 0
@@ -354,11 +371,20 @@ def calculate_oee(machine: str, window_start: datetime, window_end: datetime,
             std = config.ideal_cycle_time(machine, code, ev.ts.date())
             out = items[code] = ItemOutput(code, ideal_cycle_time_s=std.ideal_cycle_time_s if std else None,
                                            standard_is_assumption=bool(std and std.is_assumption))
-            if std is None:
-                missing_std.add(code)
+            std_of[code] = out.ideal_cycle_time_s
+        unit_ideal = ev.payload.get("ideal_cycle_time_s")
+        unit_ideal = float(unit_ideal) if unit_ideal and float(unit_ideal) > 0 else std_of[code]
+        if unit_ideal is None:
+            missing_std.add(code)
+        elif ev.payload.get("ideal_cycle_time_s"):
+            per_unit.add(code)
         out.total += 1
-        if ev.payload.get("good", True):
+        ok = ev.payload.get("good", True)
+        if ok:
             out.good += 1
+        if unit_ideal is not None:
+            out.ideal_sum_s = (out.ideal_sum_s or 0.0) + unit_ideal
+            out.good_ideal_sum_s = (out.good_ideal_sum_s or 0.0) + (unit_ideal if ok else 0.0)
 
         seg_idx = next((i for i, s in enumerate(run_segments) if s.start < ev.ts <= s.end), None)
         if seg_idx is None:
@@ -371,7 +397,7 @@ def calculate_oee(machine: str, window_start: datetime, window_end: datetime,
                 ct, derived = (ev.ts - prev_ts).total_seconds(), True
         if ct is not None:
             cycle_times.append({"ts": ev.ts.isoformat(), "item_code": code, "cycle_time_s": float(ct),
-                                "ideal_cycle_time_s": out.ideal_cycle_time_s, "derived": derived,
+                                "ideal_cycle_time_s": unit_ideal, "derived": derived,
                                 "source": ev.source})
         if seg_idx is not None:
             last_unit_by_item[code] = (ev.ts, seg_idx)
@@ -384,13 +410,20 @@ def calculate_oee(machine: str, window_start: datetime, window_end: datetime,
                             f"no ideal cycle time configured for {code} on {machine}; performance not calculated",
                             "error", code))
 
+    for code, o in items.items():
+        if code in missing_std:
+            o.ideal_sum_s = o.good_ideal_sum_s = None
+        elif code in per_unit and o.total:
+            o.ideal_cycle_time_s = o.ideal_sum_s / o.total      # the average ideal of the units made
+        else:                                                   # every unit used the standard: as before
+            o.ideal_sum_s = o.good_ideal_sum_s = None
     total_units = sum(o.total for o in items.values())
     good_units = sum(o.good for o in items.values())
     if missing_std:
         ideal = good_ideal = None
     else:
         ideal = sum(o.ideal_time_s for o in items.values())
-        good_ideal = sum(o.ideal_cycle_time_s * o.good for o in items.values())
+        good_ideal = sum(o.good_ideal_time_s for o in items.values())
 
     availability = _ratio(operating, ppt)
     performance = _ratio(ideal, operating)

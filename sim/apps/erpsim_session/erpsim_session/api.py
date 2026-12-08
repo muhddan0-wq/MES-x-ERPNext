@@ -61,6 +61,7 @@ Live factory monitoring (Phase 8). Read-only; see mes.py.
 
 OEE and production analytics (Phase 9). Read-only; see oee.py.
   oee(session=None, workstation=None, setup_allowance_minutes=30, at_sim_seconds=None, include_segments=0)
+  oee_alignment(session=None)   the sim's OEE against the MES's (same window and machines), per machine and plant
                                 A/P/Q/OEE per machine and plant from the unchanged mes_oee engine, the time buckets
                                 (planned, operating, losses by reason, speed, quality) reconciled, the loss Pareto,
                                 units against ERPNext's Job Cards, and rule-based analytics with suggestions.
@@ -297,6 +298,14 @@ def oee(session=None, workstation=None, setup_allowance_minutes=ms.DEFAULT_SETUP
         include_segments=0):
     svc.authorize()
     return oee_calc.oee(session, workstation, setup_allowance_minutes, at_sim_seconds, include_segments)
+
+
+@frappe.whitelist(methods=READ)
+def oee_alignment(session=None):
+    """2026-12-08: the sim's OEE against the MES's (mes_oee.plant.compute_oee on ERPNext documents) for the session's
+    window and machines; match False when A/P/Q/OEE differ by more than 0.5 points or Performance is above 100 %."""
+    svc.authorize()
+    return oee_calc.alignment(session)
 
 
 # --------------------------------------------------------------------------------------------------

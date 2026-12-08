@@ -433,6 +433,45 @@ def open_initial_entries(session: str, state: dict, sim_start) -> list[str]:
     return out
 
 
+def unscheduled_opener(session: str, workstation: str) -> str:
+    return f"{session}:{workstation}:not_scheduled"
+
+
+def open_unscheduled_entries(session: str, state: dict, sim_start) -> list[str]:
+    """2026-12-08: the plant's other machines (not in the session) are not scheduled while the session runs. The MES
+    Plant Dashboard covers every workstation, and mes_oee counts a machine with working hours and no Job Card as an
+    unplanned idle loss, so without this the MES plant figure is far below the sim console's (which covers the
+    session's machines). One planned "Machine not scheduled" Downtime Entry per other machine, open from the start of
+    that day's shift until the session stops (close_unscheduled_entries). Recorded in state["not_scheduled"]."""
+    mine = {e["workstation"] for e in state.get("workstations") or []}
+    out = []
+    for ws in frappe.get_all("Workstation", pluck="name", order_by="name asc"):
+        if ws in mine:
+            continue
+        name = open_stop_entry(session, ws, reason=ms.NOT_SCHEDULED_REASON,
+                               label="Not in the simulation session (not scheduled)",
+                               start_sim_time=planned_idle_start(ws, sim_start),
+                               opened_by=unscheduled_opener(session, ws), state=state)
+        if name:
+            out.append(ws)
+    state["not_scheduled"] = out
+    return out
+
+
+def close_unscheduled_entries(session: str, state: dict, end_sim_time, why: str) -> list[str]:
+    """Close the "Machine not scheduled" entries open_unscheduled_entries wrote, at the session's stop time."""
+    done = []
+    for ws in state.get("not_scheduled") or []:
+        name = find_open_entry(ws, unscheduled_opener(session, ws))
+        if not name:
+            continue
+        doc = frappe.get_doc(DOWNTIME_DT, name)
+        remarks = (doc.remarks or "").replace(OPEN_NOTE, f"closed when the session {why}")
+        if _complete_entry(name, end_sim_time=end_sim_time, remarks=remarks):
+            done.append(name)
+    return done
+
+
 # --------------------------------------------------------------------------------------------------
 # The transition
 # --------------------------------------------------------------------------------------------------

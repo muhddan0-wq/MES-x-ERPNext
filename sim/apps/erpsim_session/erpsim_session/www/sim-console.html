@@ -181,8 +181,11 @@ async function poll(force) {
     // Re-read the monitor when an event arrived (revision moved), every 3rd poll while the clock runs, or on demand.
     const running = S.mon && S.mon.session && S.mon.session.clock_running;
     if (force || fresh || !S.mon || (running && S.tick % 3 === 0) || S.tick % 10 === 0) await loadMonitor();
-    // OEE (Phase 9): re-read when an event arrived, every 15th poll while the clock runs, or on demand.
-    if (S.mon && S.mon.session && (force || S.oeeRev !== S.mon.revision || (running && S.tick % 15 === 0))) await loadOee();
+    // OEE (Phase 9): re-read when an event arrived, every 15th poll while the clock runs, or on demand. 2026-12-08:
+    // also every 30th poll (1 min) when nothing moves, so a stopped session picks up ERPNext edits and a changed
+    // OEE rule instead of showing the figure the page loaded first.
+    if (S.mon && S.mon.session && (force || S.oeeRev !== S.mon.revision || (running && S.tick % 15 === 0)
+        || S.tick % 30 === 0)) await loadOee();
     if (!S.mon) { S.oee = null; S.oeeRev = null; S.gen = null; }
     // Generator (Phase 10): its status every poll while it runs, otherwise now and then
     if (S.mon && S.mon.session && (force || fresh || !S.gen || (S.gen.generator && S.gen.generator.status === "running") || S.tick % 5 === 0)) {
@@ -409,7 +412,14 @@ function oeeCard() {
     " · units " + num(p.total_units) + " (" + num(p.rejected_units) + " rejected)</p>";
   const recon = o.reconciliation || {}, u = recon.units_vs_erpnext || {};
   const checks = '<p class="note">' + (recon.buckets ? '<span class="tag ok">time buckets reconcile</span>' : '<span class="tag bad">time buckets do not reconcile</span>') + " " +
-    (u.match === true ? '<span class="tag ok">units match ERPNext Job Cards</span>' : u.match === false ? '<span class="tag bad">units differ from ERPNext</span>' : '<span class="tag">' + esc(u.skipped || "units not compared") + "</span>") + "</p>";
+    (u.match === true ? '<span class="tag ok">units match ERPNext Job Cards</span>' : u.match === false ? '<span class="tag bad">units differ from ERPNext</span>' : '<span class="tag">' + esc(u.skipped || "units not compared") + "</span>") + " " +
+    (() => { const m = recon.mes || {};
+      if (m.match === true) return '<span class="tag ok">MES OEE agrees (±' + num(100 * m.tolerance, 1) + " pt)</span>";
+      if (m.match === false) {
+        const probs = [].concat((m.plant || {}).problems || [], ...(m.stations || []).filter((r) => !r.match).map((r) => r.problems.map((x) => r.workstation + " " + x)));
+        return '<span class="tag bad" title="' + esc(probs.join("\n")) + '">MES OEE differs: ' + esc(probs.slice(0, 3).join("; ")) + (probs.length > 3 ? " …" : "") + "</span>";
+      }
+      return '<span class="tag">' + esc(m.skipped || "MES not compared") + "</span>"; })() + "</p>";
   const rows = o.stations.map((s) => {
     const src = Object.keys(s.items || {}).map((k) => esc(k) + " " + num(s.items[k].ideal_cycle_time_s, 1) + " s (" + esc(s.items[k].standard_source || "none") + ")").join("<br>");
     const iss = (s.issues || []).filter((i) => i.severity !== "info").map((i) => esc(i.code)).join(", ");

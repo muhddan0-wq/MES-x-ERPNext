@@ -26,6 +26,7 @@ from erpsim_session import machine_state as ms
 from erpsim_session import mes_view as mv
 from erpsim_session import oee_feed as feed
 from erpsim_session import oee_insights as ins
+from erpsim_session import workflow_rules as wr
 
 REPO = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO / "repos" / "mes_oee"))
@@ -139,6 +140,43 @@ class UnitEventTests(unittest.TestCase):
         cfg, sources = plant.build_config({}, [], [], rows)
         self.assertEqual(cfg.cycle_standards[0].ideal_cycle_time_s, 120.0)
         self.assertEqual(sources[("M1", ITEM)], plant.SRC_BOM)
+
+    def test_routing_time_wins_over_a_shrunk_job_card(self):
+        """2026-12-08: a downstream Job Card for 8 (2 lost upstream) keeps time_required for 10 (30 min). The ideal is
+        the routing's 180 s, not 225 s, on both sides (the sim feeds mes_oee's build_config)."""
+        jc = {"name": "JC-OV", "workstation": "M1", "production_item": ITEM, "time_required": 30, "for_quantity": 8,
+              "op_time_mins": 30, "op_qty": wr.operation_qty(10)}
+        cfg, sources = plant.build_config({}, [], [], feed.job_card_rows([jc]))
+        self.assertEqual(cfg.cycle_standards[0].ideal_cycle_time_s, 180.0)
+        self.assertEqual(sources[("M1", ITEM)], plant.SRC_BOM)
+        cfg, _ = plant.build_config({}, [], [], feed.job_card_rows([dict(jc, op_time_mins=None)]))
+        self.assertEqual(cfg.cycle_standards[0].ideal_cycle_time_s, 225.0)    # the old reading, without the routing
+
+    def test_each_operation_is_measured_against_its_own_routing(self):
+        """2026-12-08 (owner: "Yes, per operation"): the scenario's two produce events as two operations of one item on
+        M1, routed at 120 s and 60 s. P = (8 x 120 + 10 x 60) / 3000, not 18 x 60 (the fastest) / 3000."""
+        jcs = [{"name": "JC-A", "workstation": "M1", "production_item": ITEM, "work_order": WO, "op_idx": 1,
+                "time_required": 40, "for_quantity": 20, "op_time_mins": 40, "op_qty": 20},
+               {"name": "JC-B", "workstation": "M1", "production_item": ITEM, "work_order": WO, "op_idx": 2,
+                "time_required": 20, "for_quantity": 20, "op_time_mins": 20, "op_qty": 20}]
+        prod = [produce(1, "M1", 4500, 7, 1, op=1), produce(2, "M1", 6600, 9, 1, op=2, operation="Op B")]
+        out = feed.calculate(ENGINE, export(SCENARIO), prod, {WO: ITEM}, jcs)
+        st = out["stations"][0]
+        self.assertAlmostEqual(st["performance"], (8 * 120 + 10 * 60) / 3000)
+        self.assertAlmostEqual(st["items"][ITEM]["ideal_cycle_time_s"], (8 * 120 + 10 * 60) / 18)
+        # an OEE Cycle Standard for M1 + the item still applies to both operations
+        out = feed.calculate(ENGINE, export(SCENARIO), prod, {WO: ITEM}, jcs,
+                             standards=[{"workstation": "M1", "item_code": ITEM, "ideal_cycle_time_s": 90}])
+        self.assertAlmostEqual(out["stations"][0]["performance"], 18 * 90 / 3000)
+
+    def test_operation_qty_and_routing_ict_follow_erpnext(self):
+        self.assertEqual(wr.operation_qty(10), 10.0)
+        self.assertEqual(wr.operation_qty(10, 1, 4), 4.0)                    # semi-finished goods tracked
+        self.assertEqual(wr.operation_qty(10, 0, 4), 10.0)
+        self.assertEqual(wr.operation_qty(10, 1, 0), 10.0)
+        self.assertEqual(wr.routing_ict(30, 10), 180.0)
+        self.assertIsNone(wr.routing_ict(0, 10))
+        self.assertIsNone(wr.routing_ict(30, 0))
 
     def test_an_oee_cycle_standard_wins_over_the_routing_time(self):
         cfg, sources = plant.build_config({}, [{"workstation": "M1", "item_code": ITEM, "ideal_cycle_time_s": 90}],

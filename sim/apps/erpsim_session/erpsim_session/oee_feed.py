@@ -16,8 +16,10 @@ How the simulator is mapped onto mes_oee (owner decisions 2026-12-03):
   one exists (none on the sim: mes_oee is importable there, not installed), else Job Card `time_required` /
   `for_quantity`, i.e. the routing's operation time per unit. This module only builds the Job Card rows.
 * **Planned production time**: the session window [simulation start, simulation now or `as_of`], minus planned
-  stops (DowntimeRules). The sim has no shifts: OFFLINE is the "not scheduled" state, so no Workstation working
-  hours or breaks are applied.
+  stops (DowntimeRules). 2026-12-08: when `shifts` are given (work_calendar.day_shifts: the Workstation Working Hours,
+  as mes_oee reads them), each machine is measured inside each day's shift clipped to the session window, with the
+  gaps between working-hour rows as planned breaks, exactly as the MES's mes_oee measures it. Time outside the shift
+  is not counted. A machine without a calendar (None) is measured over the whole session window.
 
 Loss buckets (all in seconds; each also as OEE points = seconds / planned production time x 100):
 
@@ -101,9 +103,11 @@ def unit_events(produce_events: Iterable[dict], items: dict[str, str], session: 
 def job_card_rows(job_cards: Iterable[dict]) -> list[dict]:
     """ERPNext Job Cards -> the rows mes_oee.plant.build_config reads (workstation, item_code, time_required,
     for_quantity). Job Cards without a workstation (not started yet) are skipped."""
-    return [{"job_card": j.get("name"), "workstation": j.get("workstation"),
+    return [{"job_card": j.get("name"), "workstation": j.get("workstation"), "work_order": j.get("work_order"),
+             "op_idx": int(j.get("op_idx") or 0),
              "item_code": j.get("production_item") or j.get("item_code"),
-             "time_required": float(j.get("time_required") or 0), "for_quantity": float(j.get("for_quantity") or 0)}
+             "time_required": float(j.get("time_required") or 0), "for_quantity": float(j.get("for_quantity") or 0),
+             "op_time_mins": float(j.get("op_time_mins") or 0), "op_qty": float(j.get("op_qty") or 0)}
             for j in job_cards if j.get("workstation")]
 
 
@@ -245,8 +249,22 @@ def _dt(value):
     return dt.datetime.fromisoformat(str(value).replace(" ", "T"))
 
 
+def windows(w_start, w_end, shifts) -> list[tuple]:
+    """(start, end, breaks) measuring windows: each shift clipped to [w_start, w_end]; shifts None -> the whole window.
+    A shift that does not overlap the session window is left out."""
+    if shifts is None:
+        return [(w_start, w_end, [])]
+    out = []
+    for s, e, brk in shifts:
+        a, b = max(s, w_start), min(e, w_end)
+        if b > a:
+            out.append((a, b, list(brk or [])))
+    return out
+
+
 def calculate(engine, export: dict, produce: list[dict], items: dict[str, str], job_cards: list[dict], *,
-              standards: Iterable[dict] = (), as_of=None, include_segments: bool = False) -> dict:
+              standards: Iterable[dict] = (), as_of=None, include_segments: bool = False,
+              shifts: dict | None = None) -> dict:
     """Run mes_oee for every machine of a `machine.oee_events` export plus the session's produce events.
 
     engine:    (mes_oee.plant, mes_oee.engine.calc, mes_oee.engine.events) modules, unchanged.
@@ -257,25 +275,39 @@ def calculate(engine, export: dict, produce: list[dict], items: dict[str, str], 
     machines = export["workstations"]
     session = export.get("session")
     units, feed_issues = unit_events(produce, items, session)
-    cfg, sources = plant.build_config({}, list(standards), export["downtime_rules"], job_card_rows(job_cards))
+    jc_rows = job_card_rows(job_cards)
+    cfg, sources = plant.build_config({}, list(standards), export["downtime_rules"], jc_rows)
+    # 2026-12-08: each unit is measured against its own operation's routing time, as the MES does
+    # (mes_oee.plant.unit_ideals: only where the workstation + item has no OEE Cycle Standard)
+    ideal_of = {(r["work_order"], r["op_idx"]): r["unit_ideal_s"] for r in plant.unit_ideals(jc_rows, sources)
+                if r.get("unit_ideal_s") and r.get("op_idx")}
+    for u in units:
+        ideal = ideal_of.get((u.get("work_order"), int(u["payload"].get("operation_idx") or 0)))
+        if ideal:
+            u["payload"]["ideal_cycle_time_s"] = ideal
     events = [mev.MachineEvent(machine=r["machine"], event_type=r["event_type"], ts=_dt(r["ts"]), source=r["source"],
                                payload=dict(r.get("payload") or {}), event_id=r.get("event_id"),
                                work_order=r.get("work_order"), run_id=r.get("run_id"))
               for r in list(export["events"]) + units]
     ws_of = {p.get("event_id"): p.get("workstation") for p in produce}
     w_start, w_end, as_of = _dt(export["window_start"]), _dt(export["window_end"]), _dt(as_of)
+    until = min(w_end, as_of) if as_of else w_end
     stations = []
     for m in machines:
-        r = calc.calculate_oee(m, w_start, w_end, events, cfg, as_of=as_of)
-        d = r.to_dict()
+        wins = windows(w_start, until, None if shifts is None else shifts.get(m))
+        results = [calc.calculate_oee(m, a, b, events, cfg, breaks=brk) for a, b, brk in wins]
+        segs = [seg for r in results for seg in r.to_dict()["segments"]]
         mine = [mev.Issue(i["code"], i["message"], i["severity"], i.get("ref")) for i in feed_issues
                 if ws_of.get(i.get("ref")) == m]
-        s = plant.summarise(m, [r], mine, cfg, sources)
-        s["buckets"] = buckets(s, planned_by_reason(d["segments"]))
+        if not results:              # the session window holds no working time of this machine yet
+            mine.append(mev.Issue("NO_WORKING_TIME", f"{m} has no working time in the session window yet", "info"))
+        s = plant.summarise(m, results, mine, cfg, sources)
+        s["buckets"] = buckets(s, planned_by_reason(segs))
         s["pareto"] = loss_pareto(s["buckets"]["losses"])
-        s["calculated_until"] = d["calculated_until"]
+        s["calculated_until"] = until.isoformat()
+        s["measured_windows"] = [{"start": a.isoformat(), "end": b.isoformat(), "breaks": len(brk)} for a, b, brk in wins]
         if include_segments:
-            s["segments"] = d["segments"]
+            s["segments"] = segs
         stations.append(s)
     plant_sum = plant.plant_summary(stations, cfg)
     planned_all: dict[str, float] = defaultdict(float)
@@ -294,3 +326,39 @@ def calculate(engine, export: dict, produce: list[dict], items: dict[str, str], 
                                  "ideal_cycle_time_s": c.ideal_cycle_time_s,
                                  "source": sources.get((c.machine, c.item_code)), "note": c.note}
                                 for c in cfg.cycle_standards if c.machine in machines]}
+
+
+# --------------------------------------------------------------------------------------------------
+# Sim vs MES alignment (2026-12-08): the sim's figures against the MES's mes_oee for the same window and machines
+# --------------------------------------------------------------------------------------------------
+ALIGN_TOLERANCE = 0.005          # 0.5 percentage points on A, P, Q and OEE
+ALIGN_KEYS = ("availability", "performance", "quality", "oee")
+
+
+def _pick(d: dict) -> dict:
+    return {k: d.get(k) for k in ALIGN_KEYS + ("planned_production_time_s", "operating_time_s", "total_units",
+                                               "good_units")}
+
+
+def compare(sim: dict, mes: dict, tolerance: float = ALIGN_TOLERANCE) -> dict:
+    """One machine (or the plant): the sim's figures against the MES's. Pure; returns the row with its problems."""
+    problems = []
+    for k in ALIGN_KEYS:
+        a, b = sim.get(k), mes.get(k)
+        if a is None and b is None:
+            continue
+        if a is None or b is None:
+            problems.append(f"{k}: sim {_pct(a)}, MES {_pct(b)}")
+        elif abs(a - b) > tolerance:
+            problems.append(f"{k}: sim {_pct(a)}, MES {_pct(b)}")
+    for side, d in (("sim", sim), ("MES", mes)):
+        p = d.get("performance")
+        if p is not None and p > 1.0 + 1e-9:
+            problems.append(f"{side} performance {_pct(p)} is above 100 %")
+    if int(sim.get("total_units") or 0) != int(mes.get("total_units") or 0):
+        problems.append(f"units: sim {int(sim.get('total_units') or 0)}, MES {int(mes.get('total_units') or 0)}")
+    return {"sim": _pick(sim), "mes": _pick(mes), "match": not problems, "problems": problems}
+
+
+def _pct(v) -> str:
+    return "-" if v is None else f"{100 * v:.1f} %"

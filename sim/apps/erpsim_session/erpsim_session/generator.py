@@ -42,6 +42,7 @@ from erpsim_session import machine
 from erpsim_session import machine_state as ms
 from erpsim_session import state_machine as sm
 from erpsim_session import workflow
+from erpsim_session import work_calendar
 from erpsim_session import workflow_rules as wr
 
 KEY = "generator"
@@ -147,7 +148,11 @@ def snapshot(session: str) -> list[dict]:
             jcs = frappe.get_all("Job Card", filters={"work_order": name, "operation_id": op.name, "docstatus": 0},
                                  fields=["name", "workstation", "time_required", "for_quantity"], order_by="creation asc")
             jc = jcs[0] if jcs else None
-            if jc and flt(jc.time_required) > 0 and flt(jc.for_quantity) > 0:
+            routed = wr.routing_ict(op.time_in_mins, wr.operation_qty(wo.qty, wo.get("track_semi_finished_goods"),
+                                                                       op.get("output_qty")))
+            if routed:                       # 2026-12-08: the routing first, as mes_oee.plant.job_card_ideal_s
+                ict, src = routed, "routing time"
+            elif jc and flt(jc.time_required) > 0 and flt(jc.for_quantity) > 0:
                 ict, src = flt(jc.time_required) * 60 / flt(jc.for_quantity), f"Job Card {jc.name}"
             elif flt(op.time_in_mins) > 0 and flt(wo.qty) > 0:
                 ict, src = flt(op.time_in_mins) * 60 / flt(wo.qty), "routing time"
@@ -203,7 +208,11 @@ def _build(session, preset, seed, overrides, at_sim_seconds, *, check: bool) -> 
         last = machine._last_event(session)
         if last and float(last.sim_elapsed_seconds or 0) > t0:
             _fail(f"at_sim_seconds {t0:g} is before the session's last machine event ({last.sim_elapsed_seconds:g} s).")
-    inputs = {"t0": int(round(t0)) if float(t0).is_integer() else int(t0) + 1, "work_orders": snapshot(session)}
+    inputs = {"t0": int(round(t0)) if float(t0).is_integer() else int(t0) + 1, "work_orders": snapshot(session),
+              # 2026-12-08: machines run only in the plant's working time (Workstation Working Hours), as mes_oee
+              # measures them; None when no workstation has working hours (continuous, as before)
+              "calendar": work_calendar.generator_calendar(workflow._session_workstations(session),
+                                                           row.sim_start_time)}
     try:
         gr.plan(inputs, seed, params)                    # refuses bad inputs before anything is saved
     except gr.GeneratorError as e:
@@ -431,7 +440,8 @@ def _build_state(session: str, cfg: dict, t0: int, prev: dict, applied: set[str]
         if ws in busy or not ev or ev.to_state == ms.IDLE:
             continue
         unavailable[ws] = f"{ev.to_state}/{ev.cause}"
-    return {"t0": t0, "epoch": epoch, "work_orders": wos, "unavailable": unavailable}
+    return {"t0": t0, "epoch": epoch, "work_orders": wos, "unavailable": unavailable,
+            "calendar": cfg["inputs"].get("calendar")}
 
 
 def _absorb(session: str, cfg: dict, foreign: list, refused: str | None = None) -> tuple[dict, list]:

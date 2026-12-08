@@ -311,6 +311,12 @@ class StopDowntimeEntries(unittest.TestCase):
         # every reason the sim console plans (except SETUP, which has its own capped rule) gets a planned-idle reason
         for rule in ms.oee_downtime_rules():
             state, cause = rule["reason"].split("/", 1)
+            if cause in ms.CALENDAR_IDLE_CAUSES:
+                # 2026-12-08: a break or shift end is planned, but mes_oee reads it from the working hours, so no
+                # Downtime Entry is written for it
+                self.assertTrue(rule["planned"], rule["reason"])
+                self.assertIsNone(ms.stop_reason_for(state, cause), rule["reason"])
+                continue
             if rule["planned"] and state != "SETUP":
                 self.assertIn(ms.stop_reason_for(state, cause), ms.PLANNED_STOP_REASONS, rule["reason"])
             if not rule["planned"]:

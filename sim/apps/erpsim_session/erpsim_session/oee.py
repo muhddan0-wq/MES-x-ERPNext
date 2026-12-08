@@ -13,6 +13,14 @@ Inputs (oee_feed.py says how each is mapped):
   UNIT events                        the session's workflow `produce` events
   Job Card rows for cycle standards  ERPNext Job Cards of the session's Work Orders
 Then oee_feed.buckets reconciles the time buckets and oee_insights adds the loss analytics and suggestions.
+
+2026-12-08, one OEE for the sim and the MES:
+  * every machine is measured inside the plant's working calendar (work_calendar.day_shifts: Workstation Working
+    Hours, breaks between rows, holidays), the same windows the MES's mes_oee uses;
+  * `mes_alignment` runs the MES's own calculation (mes_oee.api.load_inputs + mes_oee.plant.compute_oee, i.e. what
+    the MES Plant Dashboard shows, from ERPNext's Job Cards, Downtime Entries and Defect Reports) over the same
+    window and machines, and compares A, P, Q and OEE per machine and for the plant. It fails when they differ by more
+    than ALIGN_TOLERANCE or when either side reads Performance above 100 %.
 """
 from __future__ import annotations
 
@@ -27,6 +35,7 @@ from erpsim_session import mes
 from erpsim_session import mes_view as mv
 from erpsim_session import oee_feed as feed
 from erpsim_session import oee_insights as ins
+from erpsim_session import work_calendar
 from erpsim_session import workflow
 
 JC_FIELDS = ["name", "work_order", "operation", "operation_id", "workstation", "production_item", "time_required",
@@ -36,12 +45,16 @@ DEFINITIONS = {
                     "window minus planned stops: OFFLINE, IDLE with no work or before the first job, and SETUP up to "
                     "the setup allowance per setup.",
     "performance": "Ideal cycle time x units made / operating time. Ideal cycle time: OEE Cycle Standard if one "
-                   "exists, else Job Card time_required / for_quantity (the routing time per unit), as in the live "
-                   "mes_oee.",
+                   "exists, else the routing time per unit (Work Order Operation minutes / the quantity they are "
+                   "for; else Job Card time_required / for_quantity), as in the live mes_oee.",
     "quality": "Good units / total units, per workflow produce event (good qty + rejected qty).",
     "oee": "Availability x Performance x Quality.",
     "oee_points": "A loss in seconds / planned production time x 100. OEE points + every loss's points = 100.",
+    "working_time": "Each machine is measured inside its shift (Workstation Working Hours, else OEE Settings' default "
+                    "shift) clipped to the session window; gaps between working-hour rows are planned breaks; time "
+                    "outside the shift and holidays are not counted. The same windows as the MES's mes_oee.",
 }
+ALIGN_TOLERANCE = feed.ALIGN_TOLERANCE
 
 
 def _engine():
@@ -111,8 +124,14 @@ def oee(session=None, workstation=None, setup_allowance_minutes=None, at_sim_sec
                              order_by="seq asc", limit_page_length=0)
     jcs = frappe.get_all("Job Card", filters={"work_order": ["in", wos or [""]], "docstatus": ["<", 2]},
                          fields=JC_FIELDS, limit_page_length=0)
+    rt = workflow.routing([j.name for j in jcs])        # the ideal cycle's routing time, as the MES reads it
+    for j in jcs:
+        j.update(rt.get(j.name) or {})
+    until_dt = w_start + dt.timedelta(seconds=until)
+    machines = export["workstations"]
+    shifts = work_calendar.day_shifts(machines, w_start.date() - dt.timedelta(days=1), until_dt.date())
     calc_out = feed.calculate((plant, calc, mev), export, produce, items, jcs, standards=_standards(),
-                              as_of=as_of, include_segments=bool(int(include_segments or 0)))
+                              as_of=as_of, include_segments=bool(int(include_segments or 0)), shifts=shifts)
     stations, plant_sum, cfg = calc_out["stations"], calc_out["plant"], calc_out["cfg"]
 
     # --- reconciliation with ERPNext's Job Cards (only meaningful when the window holds every produce event)
@@ -138,6 +157,8 @@ def oee(session=None, workstation=None, setup_allowance_minutes=None, at_sim_sec
     analytics = ins.analyse(stations, plant_sum, breakdowns=breakdowns, setups=setups, operations=ops,
                             allowance_min=allowance)
 
+    alignment = mes_alignment(stations, plant_sum, w_start, until_dt, machines)
+
     return {
         "simulation_id": name,
         "status": export["status"],
@@ -147,7 +168,7 @@ def oee(session=None, workstation=None, setup_allowance_minutes=None, at_sim_sec
         "setup_allowance_minutes": allowance,
         "plant": plant_sum,
         "stations": stations,
-        "reconciliation": {"units_vs_erpnext": recon,
+        "reconciliation": {"units_vs_erpnext": recon, "mes": alignment,
                            "buckets": all(s["buckets"]["reconciled"] for s in stations)
                            and plant_sum["buckets"]["reconciled"]},
         "analytics": analytics,
@@ -163,3 +184,43 @@ def oee(session=None, workstation=None, setup_allowance_minutes=None, at_sim_sec
                    "installed_on_site": bool(frappe.db.exists("DocType", "OEE Settings"))},
         "server_time": now_datetime(),
     }
+
+
+def mes_alignment(stations: list[dict], plant_sum: dict, w_start: dt.datetime, until: dt.datetime,
+                  machines: list[str]) -> dict:
+    """The MES's OEE (what the MES Plant Dashboard computes from ERPNext documents) over the session's window and
+    machines, compared with the sim's. Read-only."""
+    try:
+        from mes_oee import api as mapi
+        from mes_oee.plant import compute_oee
+    except ImportError as e:
+        return {"match": None, "skipped": f"mes_oee is not installed on this site ({e})"}
+    if not frappe.db.exists("DocType", "OEE Settings"):
+        return {"match": None, "skipped": "mes_oee is not installed on this site"}
+    d0, d1 = w_start.date(), until.date()
+    try:
+        data = mapi.load_inputs(d0, d1, until, list(machines))
+        m = compute_oee(from_date=d0, to_date=d1, as_of=until, **data)
+    except Exception as e:                       # the comparison never breaks the sim's own OEE
+        frappe.db.rollback()
+        return {"match": None, "skipped": f"the MES calculation failed: {e}"}
+    by_ws = {s["workstation"]: s for s in m["stations"]}
+    rows = []
+    for s in stations:
+        mes = by_ws.get(s["workstation"]) or {}
+        if not (s.get("total_units") or s.get("operating_time_s") or mes.get("total_units")
+                or mes.get("operating_time_s")):
+            continue                              # a machine that did nothing on either side
+        rows.append({"workstation": s["workstation"], **feed.compare(s, mes)})
+    plant_row = feed.compare(plant_sum, m["plant"])
+    return {"match": plant_row["match"] and all(r["match"] for r in rows), "tolerance": ALIGN_TOLERANCE,
+            "mes_window": {"from_date": d0.isoformat(), "to_date": d1.isoformat(), "as_of": until.isoformat()},
+            "plant": plant_row, "stations": rows,
+            "note": "MES = mes_oee.plant.compute_oee on ERPNext Job Cards, Downtime Entries and Defect Reports (the "
+                    "MES Plant Dashboard's calculation) over the session's dates up to the session's simulated time."}
+
+
+def alignment(session=None):
+    """Sim console vs MES OEE for a session (read-only): the mes_alignment part of oee()."""
+    out = oee(session=session)
+    return {"simulation_id": out["simulation_id"], "window": out["window"], **out["reconciliation"]["mes"]}

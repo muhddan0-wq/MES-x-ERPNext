@@ -23,7 +23,7 @@ from typing import Any
 
 from .engine.calc import calculate_oee
 from .plant import (build_config, build_events, compute_oee, days_between, downtime_records, shift_for_day,
-                    to_dt, to_time)
+                    to_dt, to_time, unit_ideals)
 
 SERIES_KEYS = ("planned_production_time_s", "operating_time_s", "total_units", "good_units")
 
@@ -116,6 +116,7 @@ def compute_board(*, from_date: date, to_date: date, as_of: datetime, workstatio
     for r in logs:
         jc_rows.setdefault(r.get("job_card"), r)
     cfg, _sources = build_config(settings, standards, rules, list(jc_rows.values()))
+    logs = unit_ideals(logs, _sources)                  # each operation's own ideal, as compute_oee
     default = None
     if settings.get("default_shift_start") and settings.get("default_shift_end"):
         default = (to_time(settings["default_shift_start"]), to_time(settings["default_shift_end"]))

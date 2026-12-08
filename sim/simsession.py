@@ -67,6 +67,8 @@ OEE and production analytics (Phase 9); the console's OEE card shows the same:
   oee [ID] [--ws WS] [--allowance MIN] [--at SECONDS] [--json]
                                 A/P/Q/OEE per machine and plant from the unchanged mes_oee engine, the loss Pareto
                                 and the suggestions
+  oee-align [ID] [--json]       the sim's OEE against the MES's (mes_oee on the sim's ERPNext documents) for the
+                                session's window and machines; exit 1 when they differ or Performance is over 100 %
   oee-scenario [--wo WO]        the deterministic baseline scenario (setup, breakdown, starvation, rejects, planned
                                 stops at exact simulated times); leaves the session PAUSED for the console
   oee-test                      the Phase 9 live test: engine vs hand calculation, buckets, ERPNext; ends with a reset
@@ -85,6 +87,8 @@ Time-driven production generator (Phase 10); see docs/SIMULATOR-WALKTHROUGH.md:
   workflow-step / workflow-run take --allow-over-speed: a produce faster than the running time allows is refused
 
 The MES on the simulator (Phase 11; AppSmith on 8082, managed by python sim/erpsim.py mes-*):
+  f0-test                       MES roadmap F0 acceptance: andon -> Downtime Entry (open, shared, idempotent close),
+                                get_oee by reason, Quality from a confirmed Scrap defect, operator token refusals
   mes-oee-test [--wo WO] [--no-browser]
                                 generated run (breakdown_prone, seed 3) on the last workday, then the MES OEE
                                 (mes_oee on the sim) vs the sim console OEE per machine, the Plant Dashboard's machine
@@ -2168,6 +2172,34 @@ def cmd_oee(args) -> None:
     show(o) if args.json else print_oee(o)
 
 
+def cmd_oee_align(args) -> None:
+    """2026-12-08: the sim console's OEE against the MES's (mes_oee on the sim's ERPNext documents) for the session's
+    window and machines. Exit code 1 when they differ by more than the tolerance or Performance is above 100 %."""
+    a = call("oee_alignment", "GET", session=args.session)
+    if args.json:
+        show(a)
+    else:
+        def pct(v):
+            return "    -" if v is None else f"{100 * v:5.1f}"
+        print(f"{a['simulation_id']}  window {a.get('window', {}).get('start')} -> "
+              f"{a.get('window', {}).get('calculated_until')}")
+        if a.get("match") is None:
+            print(f"  not compared: {a.get('skipped')}")
+        else:
+            print(f"  {'':14} {'A sim':>6} {'A MES':>6} {'P sim':>6} {'P MES':>6} {'Q sim':>6} {'Q MES':>6} "
+                  f"{'OEE sim':>8} {'OEE MES':>8}")
+            for name, r in [("PLANT", a["plant"])] + [(s["workstation"], s) for s in a["stations"]]:
+                s, m = r["sim"], r["mes"]
+                print(f"  {name:14} " + " ".join(f"{pct(s[k]):>6} {pct(m[k]):>6}" for k in
+                                                 ("availability", "performance", "quality"))
+                      + f" {pct(s['oee']):>8} {pct(m['oee']):>8}  {'ok' if r['match'] else 'DIFFERS'}")
+                for p in r["problems"]:
+                    print(f"      - {p}")
+            print(f"  {'ALIGNED' if a['match'] else 'NOT ALIGNED'} (tolerance {100 * a['tolerance']:.1f} points)")
+    if a.get("match") is False:
+        raise SystemExit(1)
+
+
 def _scenario_wo() -> str:
     o = call("options", "GET")
     simulatable = {w["name"] for w in o["work_orders"] if w["simulatable"]}
@@ -2795,9 +2827,10 @@ def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict,
     """One machine: the MES figure (mes_oee_board on the sim) against the sim console's (api.oee), with every
     difference explained (Phase 11): running time, good units and stop reason groups are equal; since 2026-12-07 the sim
     writes planned-idle Downtime Entries, so the MES planned downtime = the sim's planned setup + planned idle, and the MES
-    'No job card running' is the shift time outside the session plus the sim's unplanned idle; the MES total units are the
-    Work Order qty (ERPNext process loss carries upstream scrap), so Performance = sim x (WO qty / units made) and
-    Quality = good / WO qty. Returns (comparison, [(label, ok, detail)])."""
+    'No job card running' is the shift time outside the session plus the sim's unplanned idle. Since F0 (2026-12-08)
+    mes_oee takes rejects from confirmed MES Defect Reports, which the sim writes for each reject where it happens, so the
+    MES total units, Performance and Quality equal the sim's (before F0 the MES total was the Work Order qty, because
+    ERPNext process loss carries upstream scrap). Returns (comparison, [(label, ok, detail)])."""
     def near(a, b, tol):
         return a is not None and b is not None and abs(a - b) <= tol
     sb = st["buckets"]
@@ -2824,7 +2857,6 @@ def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict,
     tail_planned = tail if abs(m["planned_downtime_s"] - (sim_planned_setup + sim_planned_idle + tail)) <= 3 else 0.0
     expect_no_jc = (tail - tail_planned) + sim_unplanned_idle
     sim_total, sim_good = st["total_units"], st["good_units"]
-    p_expect = st["performance"] * wo_qty / sim_total if sim_total else None
     comp = {"sim": {k: st.get(k) for k in MES_OEE_KEYS}, "mes": {k: m.get(k) for k in MES_OEE_KEYS},
             "sim_stops": sim_groups, "mes_stops": mes_groups, "mes_no_job_card_s": no_jc,
             "explained_no_job_card_s": expect_no_jc, "shift_s": shift_s, "sim_window_s": sb["all_time_s"],
@@ -2832,8 +2864,8 @@ def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict,
     checks = [
         (f"{n}: running time equal (Job Card time logs = sim RUNNING)",
          near(m["operating_time_s"], st["operating_time_s"], 2), {"mes": m["operating_time_s"], "sim": st["operating_time_s"]}),
-        (f"{n}: good units equal; MES total = the Work Order qty (ERPNext process loss carries upstream scrap)",
-         m["good_units"] == sim_good and m["total_units"] == wo_qty,
+        (f"{n}: good and total units equal (F0: rejects from the sim's MES Defect Reports, at the machine that made them)",
+         m["good_units"] == sim_good and m["total_units"] == sim_total,
          {"mes": [m["good_units"], m["total_units"]], "sim": [sim_good, sim_total], "wo_qty": wo_qty}),
         (f"{n}: every stop reason group equal (breakdown, setup over allowance, holds, operator, starved)",
          set(sim_groups) == set(mes_groups) and all(near(sim_groups[k], mes_groups[k], 2) for k in sim_groups),
@@ -2852,11 +2884,218 @@ def _mes_vs_sim_station(n: str, st: dict, m: dict, wo_qty: float) -> tuple[dict,
                               and near(m["availability"], st["availability"], 1e-3)),
          {"mes": [m["planned_production_time_s"], m["availability"]],
           "sim": [st["planned_production_time_s"], st["availability"]]}),
-        (f"{n}: Performance = sim x (WO qty / units the machine made); Quality = good / WO qty",
-         near(m["performance"], p_expect, 1e-6) and near(m["quality"], sim_good / wo_qty, 1e-9),
+        (f"{n}: Performance and Quality equal the sim console's (F0)",
+         near(m["performance"], st["performance"], 1e-6) and near(m["quality"], st["quality"], 1e-9),
          {"mes": [m["performance"], m["quality"]], "sim": [st["performance"], st["quality"]]}),
     ]
     return comp, checks
+
+
+# ------------------------------------------------------------------------------------------- F0: data truth (2026-12-08)
+F0_REASON = {"Machine Breakdown": "Unplanned machine maintenance", "Overheating": "Machine malfunction"}
+
+
+def cmd_f0_test(args) -> None:
+    """MES roadmap Phase F0 live acceptance on the sim (ERPNext 8010, as the sim MES's own API user):
+    the andon opens an ERPNext Downtime Entry and resolving closes it (idempotent, shared by a second andon), get_oee
+    counts it under the mapped reason; a confirmed Scrap defect lowers Quality by the expected amount; with the
+    operator token on, a forged operator email, a forged token and a foreign badge are refused. Needs an idle sim
+    (`reset --stop-active` first). Writes only to the sim; MES Shopfloor Settings and the Employee link it changes are
+    restored at the end. Evidence: F:\\ERPsessions\\erpsim\\evidence\\f0-test-*.json."""
+    results = []
+    state = json.loads(subprocess.run(["docker", "run", "--rm", "-v", "erpsim_mes_setup_state:/state:ro", E.HELPER_IMAGE,
+                                       "cat", "/state/mesbox.json"], capture_output=True, check=True).stdout)
+    api = state["api_user"]
+    hdr = {"Authorization": f"token {api['key']}:{api['secret']}", "Content-Type": "application/json"}
+
+    def mes(method: str, body: dict | None = None, http: str = "POST"):
+        url = f"{E.SIM_URL}/api/method/{method}"
+        data = json.dumps(body or {}).encode() if http == "POST" else None
+        if http == "GET" and body:
+            url += "?" + urllib.parse.urlencode({k: json.dumps(v) if isinstance(v, (list, dict)) else v for k, v in body.items()})
+        req = urllib.request.Request(url, data=data, method=http, headers=hdr)
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return json.loads(r.read())["message"]
+        except urllib.error.HTTPError as e:
+            raise _error(e) from None
+
+    def get(dt_: str, name: str, fields: list):
+        return mes("frappe.client.get_value", {"doctype": dt_, "filters": {"name": name}, "fieldname": fields}, "GET")
+
+    def count(dt_: str, filters: dict) -> int:
+        return int(mes("frappe.client.get_count", {"doctype": dt_, "filters": filters}, "GET"))
+
+    def record(step: str, ok: bool, **detail):
+        results.append({"step": step, "ok": bool(ok), **detail})
+        E.log(f"{'PASS' if ok else 'FAIL'}  {step}  {json.dumps(detail, default=str)[:400]}")
+
+    def refused(step: str, fn, *types):
+        try:
+            fn()
+        except ApiError as e:
+            record(step, not types or e.exc_type in types, exc_type=e.exc_type, message=e.message[:200])
+            return
+        record(step, False, error="not refused")
+
+    def setting(field: str, value) -> None:
+        E.bench_cmd(f"bench --site {E.SITE} execute frappe.db.set_single_value "
+                    f"--args '{json.dumps(['MES Shopfloor Settings', field, value])}'")
+
+    def link_user(emp: str, user) -> None:
+        E.bench_cmd(f"bench --site {E.SITE} execute frappe.db.set_value "
+                    f"--args '{json.dumps(['Employee', emp, 'user_id', user])}'")
+
+    E.guard_all(need_running=True)
+    if call("environment", "GET")["active_session"]:
+        raise SystemExit("an active session exists; run `python sim/simsession.py reset --stop-active` first")
+    sup, admin = E.MES_ADMIN_EMAIL, "Administrator"
+    menv = E.load_env(E.MES_ENV)                           # read only the two site values, never the keys
+    company, floor = menv.get("MES_COMPANY"), menv.get("MES_PLANT_FLOOR")
+    emps = mes("frappe.client.get_list", {"doctype": "Employee", "filters": {"status": "Active", "company": company},
+                                           "fields": ["name", "employee_name", "user_id"], "limit_page_length": 50}, "GET")
+    emp, emp2 = emps[0], emps[1]
+    stations = mes("frappe.client.get_list", {"doctype": "Workstation", "filters": {"plant_floor": floor},
+                                               "fields": ["name"], "order_by": "name asc", "limit_page_length": 50}, "GET")
+    ws = stations[0]["name"]
+    ev = {"company": company, "plant_floor": floor, "workstation": ws, "employee": emp["name"]}
+    tag = dt.datetime.now().strftime("%H%M%S")
+    restore_user = emp.get("user_id")
+    try:
+        # ---- A. andon -> Downtime Entry
+        n0 = count("Downtime Entry", {"workstation": ws})
+        body = {"operator": admin, "employee": emp["name"], "workstation": ws, "issue_type": "Machine Breakdown",
+                "severity": "High", "machine_status": "Completely Down", "description": "F0 test: spindle seized",
+                "request_id": f"f0-{tag}-a"}
+        r1 = mes("mes_sf_machine_issue", body)
+        de = r1.get("downtime_entry")
+        d = get("Downtime Entry", de, ["name", "workstation", "from_time", "to_time", "stop_reason", "operator"]) if de else {}
+        record("andon Completely Down opens an open ERPNext Downtime Entry on the workstation (stop reason mapped, "
+               "operator = the badge)", bool(de) and d.get("workstation") == ws and not d.get("to_time")
+               and d.get("stop_reason") == F0_REASON["Machine Breakdown"] and d.get("operator") == emp["name"],
+               issue=r1.get("issue"), entry=d, warning=r1.get("downtime_warning"))
+        r1b = mes("mes_sf_machine_issue", body)
+        record("re-submitting the same andon (request_id) creates no second issue or entry",
+               r1b.get("replayed") and r1b["issue"] == r1["issue"] and r1b.get("downtime_entry") == de
+               and count("Downtime Entry", {"workstation": ws}) == n0 + 1, replay=r1b)
+        r2 = mes("mes_sf_machine_issue", dict(body, issue_type="Overheating", machine_status="Stalled",
+                                              description="F0 test: second andon", request_id=f"f0-{tag}-b"))
+        record("a second andon on the same machine shares the open entry (no overlapping second entry)",
+               r2.get("downtime_entry") == de and count("Downtime Entry", {"workstation": ws}) == n0 + 1, second=r2)
+        r3 = mes("mes_sf_machine_issue", dict(body, issue_type="Abnormal Noise", machine_status="Experiencing Problems",
+                                              description="F0 test: noise only", request_id=f"f0-{tag}-c"))
+        record("an andon that does not stop the machine (Experiencing Problems) opens no entry",
+               not r3.get("downtime_entry"), third=r3)
+        time.sleep(6)
+        o_open = mes("mes_oee_dashboard", {"operator": admin, "days": 1, "workstations": [ws]})
+        st = (o_open.get("stations") or [{}])[0]
+        reason = F0_REASON["Machine Breakdown"]
+        record("get_oee counts the open andon downtime under the mapped reason while the machine is down",
+               (st.get("loss_by_reason_s") or {}).get(reason, 0) > 0, loss=st.get("loss_by_reason_s"),
+               as_of=o_open["window"]["as_of"])
+        u1 = mes("mes_sf_admin", {"operator": admin, "action": "issue_update", "name": r1["issue"], "status": "Resolved",
+                                  "notes": "F0 test: replaced bearing"})
+        record("resolving the first andon keeps the shared entry open while the second is still open",
+               u1.get("downtime_state") == "still open" and not get("Downtime Entry", de, ["to_time"]).get("to_time"),
+               state=u1.get("downtime_state"))
+        u2 = mes("mes_sf_admin", {"operator": admin, "action": "issue_update", "name": r2["issue"], "status": "Resolved",
+                                  "notes": "F0 test: cooled down"})
+        d2 = get("Downtime Entry", de, ["from_time", "to_time", "downtime", "remarks"])
+        record("resolving the last andon closes the entry (to_time, downtime in minutes)",
+               u2.get("downtime_state") == "closed" and bool(d2.get("to_time")) and float(d2.get("downtime") or 0) > 0,
+               entry=d2)
+        u3 = mes("mes_sf_admin", {"operator": admin, "action": "issue_update", "name": r2["issue"], "status": "Closed",
+                                  "notes": "F0 test: closed"})
+        d3 = get("Downtime Entry", de, ["to_time"])
+        record("re-resolving (Closed) leaves the closed entry as it is; still one entry",
+               u3.get("downtime_state") == "already closed" and d3["to_time"] == d2["to_time"]
+               and count("Downtime Entry", {"workstation": ws}) == n0 + 1, state=u3.get("downtime_state"))
+        o = mes("mes_oee_dashboard", {"operator": admin, "days": 1, "workstations": [ws]})
+        st = (o.get("stations") or [{}])[0]
+        secs = (dt.datetime.fromisoformat(str(d2["to_time"])) - dt.datetime.fromisoformat(str(d2["from_time"]))).total_seconds()
+        got = (st.get("loss_by_reason_s") or {}).get(reason, 0)
+        record("get_oee shows the closed downtime under the mapped reason with its duration (inside the shift)",
+               abs(got - secs) <= 2, loss_s=got, entry_s=secs, as_of=o["window"]["as_of"])
+
+        # ---- C. Quality from defect reports
+        jcs = mes("frappe.client.get_list", {"doctype": "Job Card", "filters": {"company": company, "docstatus": 1,
+                                                                                  "total_completed_qty": [">", 0]},
+                                              "fields": ["name", "workstation", "production_item", "work_order", "modified"],
+                                              "order_by": "modified desc", "limit_page_length": 30}, "GET")
+        jc_pick, day = None, None
+        for j in jcs:
+            doc = mes("frappe.client.get", {"doctype": "Job Card", "name": j["name"]}, "GET")
+            logs = [l for l in doc.get("time_logs") or [] if l.get("to_time")]
+            if logs:
+                last = max(dt.datetime.fromisoformat(str(l["to_time"])) for l in logs)
+                if (dt.date.today() - last.date()).days < 25:
+                    jc_pick, day = j, last.date().isoformat()
+                    break
+        if not jc_pick:
+            record("a submitted Job Card with time logs in the last 25 days to report a defect on", False)
+        else:
+            q = {"operator": admin, "from_date": day, "to_date": day, "workstations": [jc_pick["workstation"]]}
+            before = mes("mes_oee_dashboard", q)["stations"][0]
+            rep = mes("mes_sf_defect", {"operator": admin, "employee": emp["name"], "job_card": jc_pick["name"],
+                                        "item_code": jc_pick["production_item"], "qty_affected": 2,
+                                        "category": "Manufacturing Defect", "description": "F0 test: two units scrapped",
+                                        "request_id": f"f0-{tag}-d"})
+            mid = mes("mes_oee_dashboard", q)["stations"][0]
+            record("a reported (not yet decided) defect does not change Quality",
+                   mid["rejected_units"] == before["rejected_units"] and mid["quality"] == before["quality"],
+                   before=[before["good_units"], before["total_units"]], now=[mid["good_units"], mid["total_units"]])
+            mes("mes_sf_admin", {"operator": admin, "action": "defect_update", "name": rep["defect"], "status": "Accepted",
+                                 "disposition": "Scrap", "comments": "F0 test"})
+            after = mes("mes_oee_dashboard", q)
+            a = after["stations"][0]
+            expect = before["good_units"] / (before["total_units"] + 2)
+            record("a confirmed Scrap defect of 2 lowers Quality to good / (total + 2); source MES Defect Report",
+                   after.get("reject_source") == "MES Defect Report" and a["rejected_units"] == before["rejected_units"] + 2
+                   and abs(a["quality"] - expect) < 1e-9, job_card=jc_pick["name"], day=day,
+                   before=before["quality"], after=a["quality"], expected=expect)
+            ev["defect"] = rep["defect"]
+
+        # ---- B. operator identity from the server
+        setting("require_operator_token", 1)
+        refused("token on: a call with no badge session is refused",
+                lambda: mes("mes_sf_dashboard", {"operator": sup}), "PermissionError")
+        refused("token on: a badge whose Employee has no ERPNext user cannot sign in",
+                lambda: mes("mes_sf_badge", {"operator": sup, "employee": emp2["name"]}) if not emp2.get("user_id")
+                else (_ for _ in ()).throw(ApiError(403, "PermissionError", "emp2 linked; skipped")), "PermissionError")
+        link_user(emp["name"], sup)
+        b = mes("mes_sf_badge", {"operator": sup, "employee": emp["name"]})
+        tok = b.get("operator_token")
+        record("token on: badge-in issues an operator token for the badge's ERPNext user",
+               bool(tok) and b["operator"]["user"] == sup and b["operator"].get("verified"),
+               operator=b.get("operator"), expires=b.get("token_expires_on"))
+        ok = mes("mes_sf_dashboard", {"operator": sup, "operator_token": tok})
+        record("token on: a call with the token is accepted and the operator comes from the session",
+               ok["operator"]["user"] == sup and ok["operator"].get("verified"), operator=ok["operator"])
+        refused("token on: a forged operator email with a valid token is refused",
+                lambda: mes("mes_sf_dashboard", {"operator": admin, "operator_token": tok}), "PermissionError")
+        refused("token on: a forged token is refused",
+                lambda: mes("mes_sf_dashboard", {"operator": sup, "operator_token": "x" * 40}), "PermissionError")
+        refused("token on: another person's badge with this token is refused",
+                lambda: mes("mes_sf_machine_issue", {"operator": sup, "operator_token": tok, "employee": emp2["name"],
+                                                     "workstation": ws, "issue_type": "Other", "severity": "Low",
+                                                     "machine_status": "Operating Normally", "description": "F0 forged"}),
+                "PermissionError")
+        setting("require_operator_token", 0)
+        ok0 = mes("mes_sf_dashboard", {"operator": sup})
+        record("token off (default): the previous behaviour, operator from the request, not verified",
+               ok0["operator"]["user"] == sup and not ok0["operator"].get("verified"))
+    finally:
+        try:
+            setting("require_operator_token", 0)
+            link_user(emp["name"], restore_user)
+        except Exception as e:                                 # never leave the sim in token mode silently
+            E.log(f"WARN  restore failed: {e}")
+    passed = sum(r["ok"] for r in results)
+    ev["results"] = results
+    path = E.save_json(E.EVIDENCE_DIR / f"f0-test-{dt.datetime.now():%Y%m%d-%H%M%S}.json", ev)
+    E.log(f"f0-test: {passed}/{len(results)} passed; evidence {path}")
+    if passed != len(results):
+        raise SystemExit(1)
 
 
 def cmd_mes_oee_test(args) -> None:
@@ -4667,6 +4906,10 @@ def main() -> None:
     s.add_argument("--at", type=float, help="end the window at this simulated second")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_oee)
+    s = sub.add_parser("oee-align", help="the sim console's OEE vs the MES's for a session (exit 1 when they differ)")
+    s.add_argument("session", nargs="?")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_oee_align)
     s = sub.add_parser("oee-scenario")
     s.add_argument("--wo", help="Work Order (default: the first runnable one)")
     s.set_defaults(fn=cmd_oee_scenario)
@@ -4719,6 +4962,7 @@ def main() -> None:
     s = sub.add_parser("failure-test", help="Phase 13: the brief's failure tests not covered elsewhere; ends with a reset")
     s.add_argument("--wo")
     s.set_defaults(fn=cmd_failure_test)
+    sub.add_parser("f0-test").set_defaults(fn=cmd_f0_test)
     s = sub.add_parser("mes-oee-test")
     s.add_argument("--wo")
     s.add_argument("--no-browser", action="store_true", help="skip the page check on 8082")

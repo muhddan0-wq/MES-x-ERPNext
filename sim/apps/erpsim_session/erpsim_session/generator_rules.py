@@ -25,6 +25,12 @@ Rules:
   own rule (workflow_rules.pick_workstation) at the simulated start time, so the plan and the engine agree.
 - A machine that finishes a job and has no more work in the plan goes to IDLE/no_work (planned, owner decision
   2026-12-03); otherwise IDLE/job_complete.
+- Working calendar (2026-12-08, calendar_rules): when the inputs carry a calendar, a machine runs only inside its
+  working periods (Workstation Working Hours minus breaks, as mes_oee reads them). An operation starts at a working
+  second, and its setup is not split by a break. When running time reaches the end of a period the machine goes
+  IDLE/scheduled_break (planned; the workflow hook pauses the Job Card) and RUNNING/production_start at the next
+  period. Stops keep their wall-clock length and may run into a break. Without a calendar the plan is exactly the
+  continuous one (same plan hash).
 """
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ import math
 import random
 from typing import Any
 
+from erpsim_session import calendar_rules as cr
 from erpsim_session import workflow_rules as wr
 
 # --------------------------------------------------------------------------------------------------
@@ -219,8 +226,16 @@ def _gap(rng: random.Random, per_hour: float) -> float:
 # --------------------------------------------------------------------------------------------------
 # One operation on one machine
 # --------------------------------------------------------------------------------------------------
-def _operation(steps: list, *, wo: str, idx: int, ws: str, start: int, n_in: int, ict: float, params: dict,
-               seed, epoch: int = 0, resume: dict | None = None) -> tuple[int, int, dict]:
+def _operation(steps: list, **kw) -> tuple[int, int, dict]:
+    try:
+        return _operation_steps(steps, **kw)
+    except cr.CalendarError as e:
+        raise GeneratorError(f"{kw.get('wo')} operation {kw.get('idx')} on {kw.get('ws')}: {e}") from None
+
+
+def _operation_steps(steps: list, *, wo: str, idx: int, ws: str, start: int, n_in: int, ict: float, params: dict,
+                     seed, epoch: int = 0, resume: dict | None = None,
+                     cal: "cr.WorkCalendar | None" = None) -> tuple[int, int, dict]:
     """Append the steps of one operation, from its start at `start` (whole seconds). Returns (end, good, counts).
 
     Phase 12, re-planning after a manual intervention (epoch > 0): keys get the prefix "e<epoch>:" and the random draws
@@ -252,10 +267,15 @@ def _operation(steps: list, *, wo: str, idx: int, ws: str, start: int, n_in: int
     wall = float(start)
     done0, good0, run0 = 0, 0, 0.0
     if resume is None:
-        add("wf", start, step=wr.START, key=f"{kp}{wo}:{wr.START}:op{idx}")
         sp = params["setup"]
+        d = None
         if float(sp["probability"]) > 0 and rng.random() < float(sp["probability"]):
             d = _secs(rng, sp["minutes"])
+        if cal is not None:                  # start at a working second, with the setup inside one working period
+            start = int(math.ceil(cal.start_for(start, d or 0)))
+            wall = float(start)
+        add("wf", start, step=wr.START, key=f"{kp}{wo}:{wr.START}:op{idx}")
+        if d is not None:
             mt("SETUP", sp["cause"], wall)
             wall += d
             mt("RUNNING", "setup_complete", wall)
@@ -272,14 +292,41 @@ def _operation(steps: list, *, wo: str, idx: int, ws: str, start: int, n_in: int
     run = run0                           # running seconds of this operation
     base = wall                          # wall second where running time `base_run` was reached
     base_run = run0
+
+    def gap(a: float, b: float):         # leave working time: pause at a, run again at b
+        mt("IDLE", cr.SCHEDULED_BREAK, a)
+        mt("RUNNING", "production_start", b)
+
+    def to_wall(run_target: float) -> float:
+        """Wall second at which the operation's running time reaches run_target."""
+        nonlocal base, base_run
+        if cal is None:                  # continuous: exactly the Phase 10 arithmetic
+            return base + (run_target - base_run)
+        base = cal.advance(base, run_target - base_run, gap)
+        base_run = run_target
+        return base
+    def fit_unit():
+        """2026-12-08: a unit is not started when it cannot finish before the next break or shift end (with no
+        stop); the machine stands IDLE/unit_wont_fit until the next working period where it fits."""
+        nonlocal base, base_run
+        w = to_wall(run)
+        nw = cal.start_for(w, cycle)
+        if nw > w + 1e-6:
+            mt("IDLE", cr.UNIT_WONT_FIT if cal.is_working(w) else cr.SCHEDULED_BREAK, w)
+            mt("RUNNING", "production_start", nw)
+            base, base_run = float(nw), run
     made = good_batch = rej_batch = 0
     good_total = 0
+    in_unit = run > done0 * cycle + 1e-6          # resumed part way through a unit
     while made < n_in:
+        if cal is not None and not in_unit:
+            fit_unit()
+        in_unit = True
         unit_at_run = max((done0 + made + 1) * cycle, run)
         k_stop = min(STOP_KINDS, key=lambda k: (nxt[k], STOP_KINDS.index(k)))
         if nxt[k_stop] < unit_at_run:
             run = nxt[k_stop]
-            t = int(round(base + (run - base_run)))
+            t = int(round(to_wall(run)))
             sp_k = params[k_stop]
             dur_rng = stop_rng[k_stop]
             if k_stop in ("minor_breakdown", "major_breakdown"):
@@ -309,12 +356,13 @@ def _operation(steps: list, *, wo: str, idx: int, ws: str, start: int, n_in: int
             continue
         run = unit_at_run
         made += 1
+        in_unit = False
         if rejects[made - 1]:
             rej_batch += 1
         else:
             good_batch += 1
         if (good_batch + rej_batch) >= per or made == n_in:
-            t = int(round(base + (run - base_run)))
+            t = int(round(to_wall(run)))
             nprod += 1
             add("wf", t, step=wr.PRODUCE, qty=good_batch, rejected=rej_batch, n=nprod,
                 key=f"{kp}{wo}:{wr.PRODUCE}:op{idx}:{nprod}")
@@ -322,7 +370,7 @@ def _operation(steps: list, *, wo: str, idx: int, ws: str, start: int, n_in: int
             counts["units"] += good_batch + rej_batch
             counts["rejected"] += rej_batch
             good_batch = rej_batch = 0
-    end = int(round(base + (run - base_run)))
+    end = int(round(to_wall(run)))
     add("wf", end, step=wr.COMPLETE_OP, key=f"{kp}{wo}:{wr.COMPLETE_OP}:op{idx}", idle_cause="job_complete")
     return end, good_total, counts
 
@@ -339,6 +387,7 @@ def plan(inputs: dict, seed, params: dict) -> dict:
     wos = inputs["work_orders"]
     if not wos:
         raise GeneratorError("the session has no Work Orders")
+    cals = _calendars(inputs.get("calendar"))
     steps: list[dict] = []
     for w in wos:
         for st in (wr.LOAD, wr.CHECK, wr.TRANSFER):
@@ -386,7 +435,7 @@ def plan(inputs: dict, seed, params: dict) -> dict:
         if n_in < 1:
             raise GeneratorError(f"{w['name']} operation {idx}: no good units reach it")
         end, good, counts = _operation(steps, wo=w["name"], idx=idx, ws=ws, start=t, n_in=n_in,
-                                       ict=float(op["ict"]), params=params, seed=seed)
+                                       ict=float(op["ict"]), params=params, seed=seed, cal=cals.get(ws))
         free_at[ws] = end
         for k, v in counts.items():
             summary[k] += v
@@ -480,6 +529,7 @@ def replan(state: dict, seed, params: dict) -> dict:
         raise GeneratorError("a re-plan has epoch 1 or more")
     kp = f"e{n}:"
     wos = state["work_orders"]
+    cals = _calendars(state.get("calendar"))
     INF = math.inf
     steps: list[dict] = []
     held: list[dict] = []
@@ -573,7 +623,7 @@ def replan(state: dict, seed, params: dict) -> dict:
                 end, good, counts = _operation(steps, wo=name, idx=idx, ws=ws, start=t, n_in=left,
                                                ict=float(o["ict"]), params=params, seed=seed, epoch=n,
                                                resume={"done": good0 + rej0, "good": good0,
-                                                       "run_s": float(o.get("run_s") or 0)})
+                                                       "run_s": float(o.get("run_s") or 0)}, cal=cals.get(ws))
                 free_at[ws] = end
                 g["good"][idx], g["done_at"][idx] = good0 + good, end
                 record(w, o, ws, t, end, left, good, counts)
@@ -615,7 +665,7 @@ def replan(state: dict, seed, params: dict) -> dict:
         if n_in < 1:
             raise GeneratorError(f"{w['name']} operation {idx}: no good units reach it")
         end, good, counts = _operation(steps, wo=w["name"], idx=idx, ws=ws, start=t, n_in=n_in,
-                                       ict=float(op["ict"]), params=params, seed=seed, epoch=n)
+                                       ict=float(op["ict"]), params=params, seed=seed, epoch=n, cal=cals.get(ws))
         free_at[ws] = end
         record(w, op, ws, t, end, n_in, good, counts)
         g["good"][idx], g["done_at"][idx] = good, end
@@ -639,6 +689,13 @@ def replan(state: dict, seed, params: dict) -> dict:
     summary.update(steps=len(steps), end=end, start=t0, duration=end - t0, work_orders=len(wos),
                    operations=len(ops_out), held=len(held))
     return {"steps": steps, "end": end, "start": t0, "summary": summary, "ops": ops_out, "held": held, "epoch": n}
+
+
+def _calendars(cal: dict | None) -> dict:
+    try:
+        return cr.from_json(cal)
+    except cr.CalendarError as e:
+        raise GeneratorError(str(e)) from None
 
 
 def _start_of(steps: list[dict], complete: dict) -> int | None:

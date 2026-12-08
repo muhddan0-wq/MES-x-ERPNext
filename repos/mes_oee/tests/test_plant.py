@@ -19,7 +19,9 @@ from datetime import date, datetime, time, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mes_oee.plant import IDLE_REASON, SRC_BOM, SRC_STANDARD, compute_oee, pareto, shift_for_day  # noqa: E402
+from mes_oee.plant import (IDLE_REASON, REJECT_DEFECTS, REJECT_PROCESS_LOSS, SRC_BOM, SRC_STANDARD, compute_oee,  # noqa: E402
+                           job_card_ideal_s, pareto, reject_source, reject_time, rejects_from_defects,
+                           shift_for_day)
 
 D = date(2026, 12, 1)
 
@@ -233,6 +235,185 @@ class PlantTest(unittest.TestCase):
         self.assertEqual([r["label"] for r in rows], ["0", "1", "2", "Other"])
         self.assertEqual(rows[-1]["cum_pct"], 100.0)
         self.assertEqual(rows[0]["value"], 10.0)
+
+
+class RejectsFromDefectsTest(unittest.TestCase):
+    """F0 (2026-12-08): Quality from MES Defect Reports instead of Job Card process loss."""
+
+    def defect(self, jc, item, qty, status="Accepted", disposition="Scrap"):
+        return {"job_card": jc, "item_code": item, "qty_affected": qty, "status": status, "disposition": disposition}
+
+    def test_only_confirmed_scrap_or_rework_on_the_product_counts(self):
+        logs = base_inputs()["logs"]                      # JC-1 process loss 5 (planned shortfall), JC-2 none
+        defects = [self.defect("JC-1", "FG-DRL-01", 2),
+                   self.defect("JC-1", "FG-DRL-01", 1, "Rework Required", "Rework"),
+                   self.defect("JC-1", "FG-DRL-01", 1, "Resolved", "Scrap"),
+                   self.defect("JC-1", "FG-DRL-01", 9, "Reported", ""),            # not decided yet
+                   self.defect("JC-1", "FG-DRL-01", 9, "Rejected", ""),            # not a defect after all
+                   self.defect("JC-1", "FG-DRL-01", 9, "Accepted", "Use As Is"),   # good after all
+                   self.defect("JC-1", "RM-STEEL", 9),                             # a material, not this output
+                   self.defect("JC-2", "FG-DRL-01", 3),
+                   self.defect("JC-9", "FG-DRL-01", 9)]                            # not in the window
+        out = rejects_from_defects(logs, defects)
+        self.assertEqual([r["process_loss_qty"] for r in out], [4, 4, 3])
+        self.assertEqual([r["process_loss_qty"] for r in logs], [5, 5, 0])       # input untouched
+
+    def test_quality_by_hand(self):
+        inp = base_inputs()
+        inp["logs"] = rejects_from_defects(inp["logs"], [self.defect("JC-2", "FG-DRL-01", 10)])
+        st = compute_oee(**inp)["stations"][0]
+        # 330 good (planned shortfall on JC-1 no longer scrap) + 10 scrapped on JC-2
+        self.assertEqual((st["good_units"], st["total_units"], st["rejected_units"]), (330, 340, 10))
+        self.assertAlmostEqual(st["quality"], 330 / 340)
+        self.assertAlmostEqual(st["performance"], 340 * 60 / 24300)
+
+    def test_no_defects_means_no_rejects(self):
+        inp = base_inputs()
+        inp["logs"] = rejects_from_defects(inp["logs"], [])
+        self.assertEqual(compute_oee(**inp)["stations"][0]["quality"], 1.0)
+
+    def test_source_setting(self):
+        self.assertEqual(reject_source({}), REJECT_DEFECTS)
+        self.assertEqual(reject_source({"reject_source": "Job Card process loss"}), REJECT_PROCESS_LOSS)
+        self.assertEqual(reject_source({"reject_source": "nonsense"}), REJECT_DEFECTS)
+
+
+def to_day(v):
+    return v.date()
+
+
+class RejectTimingTest(unittest.TestCase):
+    """2026-12-08: a reject goes where its defect was reported, not at the end of the Job Card's last log."""
+
+    D2 = D + timedelta(days=1)
+
+    def inputs(self, defect, day):
+        inp = base_inputs(from_date=day, to_date=day, as_of=dt(18, day=day))
+        inp["logs"] = [log("JC-2", "P1-DRL-01", "FG-DRL-01", dt(13, 30), dt(16, 30), 150),
+                       log("JC-2", "P1-DRL-01", "FG-DRL-01", dt(8, day=self.D2), dt(10, day=self.D2), 100,
+                           log_name="JC-2-D2")]
+        inp["downtime"] = []
+        inp["logs"] = rejects_from_defects(inp["logs"], [defect])
+        return inp
+
+    def defect(self, creation=None, reviewed_on=None, qty=3):
+        return {"job_card": "JC-2", "item_code": "FG-DRL-01", "qty_affected": qty, "status": "Accepted",
+                "disposition": "Scrap", "creation": creation, "reviewed_on": reviewed_on}
+
+    def rejected(self, defect, day):
+        return compute_oee(**self.inputs(defect, day))["stations"][0]["rejected_units"]
+
+    def test_reject_counts_on_the_day_it_was_reported(self):
+        d = self.defect(creation=dt(14))                                   # day 1, during the first log
+        self.assertEqual((self.rejected(d, D), self.rejected(d, self.D2)), (3, 0))
+
+    def test_unknown_time_stays_at_the_end_of_the_last_log(self):
+        d = self.defect(creation=dt(12, day=self.D2))                      # after the Job Card's last log
+        self.assertEqual((self.rejected(d, D), self.rejected(d, self.D2)), (0, 3))
+        d = self.defect()                                                  # no times at all
+        self.assertEqual((self.rejected(d, D), self.rejected(d, self.D2)), (0, 3))
+
+    def test_review_time_when_report_time_is_outside(self):
+        d = self.defect(creation=dt(7), reviewed_on=dt(9, day=self.D2))   # reported before the first log
+        self.assertEqual((self.rejected(d, D), self.rejected(d, self.D2)), (0, 3))
+        d = self.defect(creation=dt(7), reviewed_on=dt(15))
+        self.assertEqual((self.rejected(d, D), self.rejected(d, self.D2)), (3, 0))
+
+    def test_reject_time_bounds(self):
+        span = [dt(8), dt(16)]
+        self.assertEqual(reject_time({"creation": dt(8)}, span), dt(8))
+        self.assertEqual(reject_time({"creation": dt(16)}, span), dt(16))
+        self.assertIsNone(reject_time({"creation": dt(16, 1)}, span))
+        self.assertIsNone(reject_time({"creation": dt(9)}, None))
+        self.assertEqual(reject_time({"creation": "2026-12-01 09:30:00"}, span), dt(9, 30))
+
+    def test_rows_carry_reject_times_and_totals_are_unchanged(self):
+        logs = self.inputs(self.defect(creation=dt(14)), D)["logs"]
+        self.assertEqual([r["reject_times"] for r in logs], [[(dt(14), 3.0)]] * 2)
+        self.assertEqual([r["process_loss_qty"] for r in logs], [3.0, 3.0])
+
+    def windowed(self, defect, day):
+        """As api.load_inputs reads it: only the window's logs, each carrying the Job Card's whole span."""
+        inp = self.inputs(defect, day)
+        rows = [dict(r, jc_first=dt(13, 30), jc_last=dt(10, day=self.D2)) for r in inp["logs"]
+                if to_day(r["from_time"]) == day]
+        for r in rows:
+            r.pop("reject_times", None)
+        inp["logs"] = rejects_from_defects(rows, [defect])
+        return compute_oee(**inp)["stations"][0]["rejected_units"]
+
+    def test_each_window_agrees_when_it_sees_only_part_of_the_job_card(self):
+        for d, expect in ((self.defect(reviewed_on=dt(16, 9)), (1, 0)),            # the live 18 -> 21 Dec case
+                          (self.defect(reviewed_on=dt(9, day=self.D2)), (0, 1)),
+                          (self.defect(), (0, 1))):                                # no time: the real last log
+            d["qty_affected"] = 1
+            self.assertEqual((self.windowed(d, D), self.windowed(d, self.D2)), expect, d)
+
+    def test_more_timed_rejects_than_the_total_are_capped(self):
+        inp = self.inputs(self.defect(creation=dt(14)), D)
+        for r in inp["logs"]:
+            r["process_loss_qty"] = 1                                      # e.g. a fractional or edited row
+        self.assertEqual(compute_oee(**inp)["stations"][0]["rejected_units"], 1)
+
+
+class IdealCycleFromRoutingTest(unittest.TestCase):
+    """2026-12-08: the ideal cycle is the routing time per unit, not Job Card time_required / for_quantity."""
+
+    def test_routing_first_then_job_card(self):
+        self.assertEqual(job_card_ideal_s({"op_time_mins": 30, "op_qty": 10, "time_required": 30, "for_quantity": 8}),
+                         180.0)                                     # the oven: 8 left after 2 upstream rejects
+        self.assertEqual(job_card_ideal_s({"time_required": 30, "for_quantity": 10}), 180.0)
+        self.assertEqual(job_card_ideal_s({"op_time_mins": 0, "op_qty": 10, "time_required": 20, "for_quantity": 10}),
+                         120.0)
+        self.assertIsNone(job_card_ideal_s({"time_required": 30, "for_quantity": 0}))
+
+    def test_fewer_units_downstream_do_not_lift_performance(self):
+        """Job Card for 8 (2 lost upstream) still planned at 30 min for 10: 8 units at 200 s each is P 90 %."""
+        inp = base_inputs(standards=[])
+        start = dt(8)
+        inp["logs"] = [dict(log("JC-OV", "P1-DRL-01", "FG-DRL-01", start, start + timedelta(seconds=8 * 200), 8),
+                            time_required=30, for_quantity=8, op_time_mins=30, op_qty=10)]
+        inp["downtime"] = []
+        st = compute_oee(**inp)["stations"][0]
+        self.assertAlmostEqual(st["performance"], 0.9)
+        self.assertEqual(st["standard_source"] if "standard_source" in st else SRC_BOM, SRC_BOM)
+        inp["logs"][0].pop("op_time_mins")                          # without the routing: the old reading, 112.5 %
+        self.assertAlmostEqual(compute_oee(**inp)["stations"][0]["performance"], 1.125)
+
+
+class IdealCyclePerOperationTest(unittest.TestCase):
+    """2026-12-08 (owner: "Yes, per operation"): one item, two operations on one machine, each its own ideal."""
+
+    def inputs(self, standards=()):
+        inp = base_inputs(standards=list(standards))
+        mould = dict(log("JC-M", "P1-DRL-01", "FG-DRL-01", dt(8), dt(8) + timedelta(seconds=10 * 133), 10),
+                     op_time_mins=20, op_qty=10)                    # 120 s routing, run at 90 % (133 s / unit)
+        over = dict(log("JC-O", "P1-DRL-01", "FG-DRL-01", dt(9), dt(9) + timedelta(seconds=10 * 53.33), 10),
+                    op_time_mins=8, op_qty=10)                      # 48 s routing, run at 90 %
+        inp["logs"], inp["downtime"] = [mould, over], []
+        return inp
+
+    def test_each_operation_is_measured_against_its_own_routing(self):
+        st = compute_oee(**self.inputs())["stations"][0]
+        self.assertAlmostEqual(st["performance"], (10 * 120 + 10 * 48) / (10 * 133 + 10 * 53.33), places=3)
+        self.assertAlmostEqual(st["performance"], 0.9, delta=0.002)
+        self.assertAlmostEqual(st["items"]["FG-DRL-01"]["ideal_cycle_time_s"], 84.0)   # the average of the units
+
+    def test_a_cycle_standard_still_applies_to_every_operation(self):
+        std = {"workstation": "P1-DRL-01", "item_code": "FG-DRL-01", "ideal_cycle_time_s": 60,
+               "effective_from": date(2026, 1, 1), "effective_to": None, "is_assumption": 0}
+        st = compute_oee(**self.inputs([std]))["stations"][0]
+        self.assertAlmostEqual(st["performance"], 20 * 60 / (10 * 133 + 10 * 53.33), places=3)
+        self.assertEqual(st["items"]["FG-DRL-01"]["ideal_cycle_time_s"], 60.0)
+
+    def test_rows_without_a_routing_fall_back_to_the_fastest(self):
+        inp = self.inputs()
+        for r in inp["logs"]:
+            r["op_time_mins"] = None
+            r["time_required"], r["for_quantity"] = 0, 0
+        inp["logs"][0].update(time_required=20, for_quantity=10)    # only moulding has a time: 120 s for both
+        st = compute_oee(**inp)["stations"][0]
+        self.assertAlmostEqual(st["performance"], 20 * 120 / (10 * 133 + 10 * 53.33), places=3)
 
 
 if __name__ == "__main__":

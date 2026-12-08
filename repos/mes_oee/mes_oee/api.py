@@ -22,33 +22,43 @@ from frappe.utils import cint, getdate, now_datetime
 
 from . import __version__
 from .board import compute_board
-from .plant import compute_oee
+from .plant import REJECT_DEFECTS, REJECT_PROCESS_LOSS, compute_oee, reject_source, rejects_from_defects
 
 MAX_DAYS = 31
 READ_DOCTYPES = ("Workstation", "Job Card", "Downtime Entry")
+
+CLOCK_HOOK = "mes_oee_clock"
+DEFECT_DT = "MES Defect Report"
 
 DEFINITIONS = {
     "availability": "Operating time / planned production time. Planned production time = the "
                     "workstation's working hours minus breaks between them and planned downtime.",
     "performance": "Ideal cycle time x units made / operating time (ideal cycle time from OEE Cycle "
                    "Standard, else the BOM operation time on the Job Card).",
-    "quality": "Good units / total units (good = Job Card completed qty; total = completed + process loss).",
+    "quality": "Good units / total units (good = Job Card completed qty; total = good + rejected).",
     "oee": "Availability x Performance x Quality.",
+}
+QUALITY_DEFINITIONS = {
+    REJECT_DEFECTS: "Good units / total units (good = Job Card completed qty; rejected = qty_affected of MES Defect "
+                    "Reports on the Job Card's product that a supervisor confirmed (Accepted, Rework Required or "
+                    "Resolved) with disposition Scrap or Rework; total = good + rejected).",
+    REJECT_PROCESS_LOSS: "Good units / total units (good = Job Card completed qty; total = completed + Job Card "
+                         "process loss).",
 }
 
 
 # --------------------------------------------------------------------------- arguments
 def _now() -> datetime:
-    """The clock the OEE window follows. On a site with erpsim_session (the simulator), that is the simulated
-    time of the sim's session, so the window follows the run. Everywhere else, and when the sim has not started,
-    it is the real clock."""
-    if "erpsim_session" in frappe.get_installed_apps():
+    """The clock the OEE window follows: the real clock. A test environment may supply its own clock by registering
+    the Frappe hook ``mes_oee_clock`` (dotted path to a function returning a datetime, or None to fall back to the
+    real clock); the simulator app does this so the window follows simulated time. mes_oee itself knows no such app."""
+    for path in reversed(frappe.get_hooks(CLOCK_HOOK) or []):
         try:
-            sim = frappe.get_attr("erpsim_session.clock.sim_now")()
+            t = frappe.get_attr(path)()
         except Exception:
-            sim = None
-        if sim:
-            return sim.replace(microsecond=0)
+            t = None
+        if t:
+            return t.replace(microsecond=0)
     return now_datetime().replace(microsecond=0)
 
 
@@ -91,11 +101,15 @@ def _settings() -> dict:
     doc = frappe.get_cached_doc("OEE Settings")
     return {k: doc.get(k) for k in ("default_shift_start", "default_shift_end", "use_bom_operation_time",
                                     "unknown_time_is_loss", "target_oee", "target_availability",
-                                    "target_performance", "target_quality")}
+                                    "target_performance", "target_quality", "reject_source")}
 
 
 def load_inputs(d0: date, d1: date, as_of: datetime, only: list[str] | None) -> dict:
-    """Read everything the calculation needs in a handful of queries."""
+    """Read everything the calculation needs in a handful of queries.
+
+    Time logs are read for the window only, but each row also carries its Job Card's whole time-log span
+    (``jc_first`` / ``jc_last``), so a Job Card that runs over several days puts its rejects in the same place
+    whichever window is asked for (2026-12-08; before, each window put them at its own last log)."""
     lo = datetime.combine(d0, datetime.min.time()) - timedelta(days=1)
     hi = datetime.combine(d1, datetime.min.time()) + timedelta(days=2)   # night shifts end next day
     ws_filter = {"name": ["in", only]} if only else {}
@@ -120,12 +134,25 @@ def load_inputs(d0: date, d1: date, as_of: datetime, only: list[str] | None) -> 
             holidays.setdefault(h["parent"], set()).add(getdate(h["holiday_date"]))
 
     ws_cond = "and jc.workstation in %(names)s" if only else ""
+    # routing time per unit (plant.job_card_ideal_s): the Work Order Operation's minutes and the quantity they are for,
+    # as ERPNext's get_operation_qty (output_qty when semi-finished goods are tracked, else the Work Order quantity)
+    op_qty = "wo.qty"
+    if frappe.db.has_column("Work Order", "track_semi_finished_goods") and             frappe.db.has_column("Work Order Operation", "output_qty"):
+        op_qty = "case when wo.track_semi_finished_goods = 1 and woo.output_qty > 0 then woo.output_qty else wo.qty end"
     logs = frappe.db.sql(
         f"""select jc.name as job_card, jc.workstation, jc.production_item as item_code, jc.work_order,
                    jc.time_required, jc.for_quantity, jc.process_loss_qty,
-                   tl.name as log, tl.from_time, tl.to_time, tl.completed_qty
+                   tl.name as log, tl.from_time, tl.to_time, tl.completed_qty,
+                   (select min(t2.from_time) from `tabJob Card Time Log` t2
+                     where t2.parent = jc.name and t2.parenttype = 'Job Card') as jc_first,
+                   (select max(coalesce(t2.to_time, %(as_of)s)) from `tabJob Card Time Log` t2
+                     where t2.parent = jc.name and t2.parenttype = 'Job Card'
+                       and t2.from_time is not null) as jc_last,
+                   woo.time_in_mins as op_time_mins, {op_qty} as op_qty
             from `tabJob Card Time Log` tl
             join `tabJob Card` jc on jc.name = tl.parent and tl.parenttype = 'Job Card'
+            left join `tabWork Order` wo on wo.name = jc.work_order
+            left join `tabWork Order Operation` woo on woo.name = jc.operation_id and woo.parent = jc.work_order
             where jc.docstatus < 2
               and tl.from_time < %(hi)s
               and coalesce(tl.to_time, %(as_of)s) > %(lo)s
@@ -148,9 +175,27 @@ def load_inputs(d0: date, d1: date, as_of: datetime, only: list[str] | None) -> 
                 "is_assumption", "note"])
     rules = frappe.get_all("OEE Downtime Rule", fields=["reason", "planned", "max_planned_minutes", "category"])
 
+    settings = _settings()
+    source = reject_source(settings)
+    if source == REJECT_DEFECTS:
+        if frappe.db.exists("DocType", DEFECT_DT):
+            jcs = sorted({r["job_card"] for r in logs if r.get("job_card")})
+            defects = frappe.db.sql(
+                f"""select name, job_card, item_code, qty_affected, status, disposition, creation, reviewed_on
+                    from `tab{DEFECT_DT}`
+                    where job_card in %(jcs)s""", {"jcs": tuple(jcs) or ("",)}, as_dict=True) if jcs else []
+            logs = rejects_from_defects(logs, defects)
+        else:
+            source = REJECT_PROCESS_LOSS            # no MES schema on this site: ERPNext's own figure
+    settings["reject_source"] = source
+
     return {"workstations": workstations, "working_hours": working_hours, "holidays": holidays,
-            "logs": logs, "downtime": downtime, "settings": _settings(),
+            "logs": logs, "downtime": downtime, "settings": settings,
             "standards": standards, "rules": rules}
+
+
+def _definitions(settings: dict) -> dict:
+    return dict(DEFINITIONS, quality=QUALITY_DEFINITIONS[reject_source(settings)])
 
 
 def _calculate(d0: date, d1: date, only: list[str] | None, include_days: bool) -> dict:
@@ -158,7 +203,8 @@ def _calculate(d0: date, d1: date, only: list[str] | None, include_days: bool) -
     data = load_inputs(d0, d1, as_of, only)
     out = compute_oee(from_date=d0, to_date=d1, as_of=as_of, include_days=include_days, **data)
     out["engine_version"] = __version__
-    out["definitions"] = DEFINITIONS
+    out["definitions"] = _definitions(data["settings"])
+    out["reject_source"] = data["settings"]["reject_source"]
     return out
 
 
@@ -209,5 +255,6 @@ def get_oee_board(from_date=None, to_date=None, days=None, workstations=None, **
     data = load_inputs(d0, d1, as_of, only)
     out = compute_board(from_date=d0, to_date=d1, as_of=as_of, jobs=_job_cards(data["logs"]), **data)
     out["engine_version"] = __version__
-    out["definitions"] = DEFINITIONS
+    out["definitions"] = _definitions(data["settings"])
+    out["reject_source"] = data["settings"]["reject_source"]
     return out
