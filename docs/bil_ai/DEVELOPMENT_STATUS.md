@@ -3,8 +3,15 @@
 | Phase | State | Document |
 |---|---|---|
 | 0 System audit | **Done 2026-12-07.** Waiting for approval of D1–D5 | [PHASE-0-AUDIT.md](PHASE-0-AUDIT.md) |
-| 1 Foundation | Planned (PHASE-0-AUDIT §9). Blocked on D1 (sim to 16.61) and D2 (model provider key) | — |
-| 2–9 | Not started | — |
+| 1 Foundation | Scheduled: Tuesday 2026-12-08 13:00 (UTC+8), task `bil-ai-phase-1`, runbook [AUTORUN.md](AUTORUN.md). D1 done (sim on 16.61). D2 (model key) still open, so model tests stay pending | — |
+| 2 Shared intelligence | Not started | — |
+| 3 Procurement | Not started | — |
+| 4 Manufacturing | Not started | — |
+| 5 Inventory | Not started | — |
+| 6 MES and OEE | Not started | — |
+| 7 Business intelligence | Not started | — |
+| 8 Orchestration | Not started | — |
+| 9 Production hardening | Not started | — |
 
 ## D1 sim upgrade to 16.61 (approved 2026-12-07) — in progress
 
