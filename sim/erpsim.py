@@ -92,11 +92,13 @@ MES_SRC = LIVE_FOLDER / "erpnext-copilot" / "mes"
 # installed on the SIM site only; each refuses to install on a site that is not the simulation site.
 SIM_APPS_DIR = SIM_DIR / "apps"
 SIM_APPS = ["erpsim_session",          # Phase 3: simulation session manager
-            "mes_oee"]                 # Phase 11: the MES OEE app, installed on the sim site (owner decision 2026-12-03)
+            "mes_oee",                 # Phase 11: the MES OEE app, installed on the sim site (owner decision 2026-12-03)
+            "bil_ai"]                  # BIL AI Phase 1 (2026-12-08): Flow agents app; develops and tests on the sim only
 # Where each sim app's source lives. Phase 11 reverses Phase 9's import-only mes_oee: repos/mes_oee is copied unchanged
 # into the sim-apps layer and installed on sim.localhost like any Frappe app (doctypes, mes_oee_* Server Scripts), so
 # the MES on the sim computes OEE from the sim's ERPNext documents. erpsim_session imports it from there.
-SIM_APP_SOURCES = {"erpsim_session": SIM_APPS_DIR / "erpsim_session", "mes_oee": REPO / "repos" / "mes_oee"}
+SIM_APP_SOURCES = {"erpsim_session": SIM_APPS_DIR / "erpsim_session", "mes_oee": REPO / "repos" / "mes_oee",
+                   "bil_ai": REPO / "repos" / "bil_ai"}
 # Libraries importable on the sim bench but not installed as apps. Empty since Phase 11 (mes_oee must not load twice).
 SIM_LIBS: dict[str, Path] = {}
 
