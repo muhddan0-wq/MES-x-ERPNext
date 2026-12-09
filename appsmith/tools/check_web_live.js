@@ -6,8 +6,8 @@
 //
 // Fails when: the login fails, a page does not load, a page has an uncaught JS error, a load-time MES call answers
 // 5xx / 403 / 404 / CSRF error, or a served page holds something that looks like an API key or secret.
-// With --expect-oee the Plant Dashboard's OEE card must show figures (mes_oee installed and data present) and the
-// figures are printed (OEE / A / P / Q), for comparing with `python sim/simsession.py oee`.
+// With --expect-oee the OEE engine (mes_oee) must answer on the Plant Dashboard and its card must render; the figures
+// it shows (OEE / A / P / Q, when the day has production) are printed, for comparing with `simsession.py oee`.
 let chromium, launchOpts = {};
 try { ({ chromium } = require('playwright')); } catch (e) {
   ({ chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core'));
@@ -66,10 +66,15 @@ const SECRET_PATTERNS = [/Authorization/i, /api[_-]?secret/i, /token\s+[0-9a-f]{
       (errors.length ? ' ' + errors.join(' | ').slice(0, 300) : '') + (bad.length ? ' bad=' + JSON.stringify(bad).slice(0, 400) : '') +
       (secrets.length ? ' SECRET-LIKE=' + secrets : '') + `\n     text: ${text.slice(0, 160)}`);
     if (p.slug === 'plant-dashboard' && expectOee) {
+      // The OEE engine (mes_oee) must answer and the card must render. Figures appear only when the day has production
+      // (a freshly reset sim has none yet), so they are printed, not required.
       const card = await page.evaluate(() => (document.body.innerText || '').replace(/\s+/g, ' '));
-      const m = /OEE[^%]{0,40}?(\d+(?:\.\d+)?)%/.exec(card);
-      out(!!m && !/OEE engine not reachable/.test(card), 'Plant Dashboard shows OEE figures', m ? 'OEE ' + m[1] + '%' : card.slice(0, 200));
-      console.log('     figures: ' + (card.match(/(OEE|Availability|Performance|Quality)\s*[\d.]+%/g) || []).join(' · '));
+      const oeeCall = calls.find((c) => c.method === 'mes_oee_dashboard');
+      out(!!oeeCall && oeeCall.status === 200 && !/OEE engine not reachable|not installed/i.test(card) && /mes_oee engine/.test(card),
+        'Plant Dashboard: OEE engine answers and the OEE card renders', oeeCall ? 'mes_oee_dashboard:' + oeeCall.status : 'no OEE call');
+      const m = /OEE[^%]{0,60}?(\d+(?:\.\d+)?)%/.exec(card);
+      console.log('     OEE card: ' + (m ? 'OEE ' + m[1] + '% ' : 'no figures yet (no production in the window) ') +
+        (card.match(/(Availability|Performance|Quality)\s*[\d.]+%/g) || []).join(' · '));
     }
     page.off('pageerror', onErr);
     page.off('response', onResp);
