@@ -5,3 +5,4 @@ box/setup/.state/
 __pycache__/
 # Word lock files (open documents)
 ~$*
+mes-web-go.log
