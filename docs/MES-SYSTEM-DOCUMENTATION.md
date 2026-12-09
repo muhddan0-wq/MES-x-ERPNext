@@ -75,8 +75,8 @@ card time logs and from the reasons people record (see section 7 and section 9).
 | Simulator | `sim/`, `sim/apps/erpsim_session/` | Frappe app on a disposable ERPNext copy | Produces realistic shopfloor activity to test the MES and OEE. Not part of production. |
 | Docs | `docs/` | Markdown | Design notes, phase handovers, this document. |
 
-Repository folders outside the MES core (for example `docs/bil_ai/`, the BIL AI operations assistant audit) are not
-part of the MES.
+The BIL AI operations assistant (`bil_ai`) is not part of the MES or of this branch: it is developed on branch
+`bil-chatbot`.
 
 ---
 

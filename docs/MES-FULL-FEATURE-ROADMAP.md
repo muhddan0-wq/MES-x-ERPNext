@@ -250,7 +250,7 @@ Downtime Entries.
   - Cpk drift forecast
   - remaining tool life in days
 - **bil_ai Phase 6 (MES and OEE agents).** Agents get READ tools over these endpoints and PREPARE actions (draft CAPA,
-  draft PM log). COMMIT stays behind human approval in `repos/bil_ai/bil_ai/permissions/access.py`.
+  draft PM log). COMMIT stays behind human approval. bil_ai is developed on branch `bil-chatbot`, not on V2.
 
 **Acceptance:**
 - Every report reproduces the dashboard figures.
