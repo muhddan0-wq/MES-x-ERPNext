@@ -506,7 +506,12 @@ def cmd_mes_status(args) -> None:
 
 def cmd_mes_down(args) -> None:
     guard_mes_config()
+    running = mes_compose("ps", "-q", "--status", "running").stdout.decode().split()
+    if not running:
+        log("sim MES (AppSmith, 8082) is not running; nothing to stop (volumes kept)")
+        return
     mes_compose("stop", capture=False)          # keeps the volumes; `docker compose down -v` is never run here
+    log(f"stopped the sim MES (AppSmith, 8082): {len(running)} container(s); volumes kept, `mes-up` starts it again")
 
 
 # --------------------------------------------------------------------------------------------------
