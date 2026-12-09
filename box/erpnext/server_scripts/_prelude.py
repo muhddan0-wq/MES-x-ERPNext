@@ -6,8 +6,15 @@ M = {
     "ROLES": ["Manufacturing User", "Manufacturing Manager", "System Manager"],
 }
 
+# Who may call. Through AppSmith every call runs as the MES API user (a Manufacturing Manager). Through the web MES
+# (/mes/<page>, served by ERPNext) a call runs as the signed-in person, so the shopfloor scripts (and the work order
+# detail they open) also accept the Maintenance roles, as mes_operator always has. mesbox renders "SCRIPT" per script;
+# an install that does not (older installers) keeps the strict list.
 mes_roles = frappe.get_all("Has Role", filters={"parent": frappe.session.user, "parenttype": "User"}, pluck="role")
-if frappe.session.user != "Administrator" and not [r for r in mes_roles if r in M["ROLES"]]:
+mes_allowed = list(M["ROLES"])
+if str(M.get("SCRIPT") or "").startswith("mes_sf_") or M.get("SCRIPT") == "mes_work_order_detail":
+    mes_allowed = mes_allowed + ["Maintenance User", "Maintenance Manager"]
+if frappe.session.user != "Administrator" and not [r for r in mes_roles if r in mes_allowed]:
     frappe.throw("Not permitted: requires Manufacturing User or Manufacturing Manager", frappe.PermissionError)
 
 
@@ -152,7 +159,8 @@ def mes_issue_token(M, user, emp):
     tok = frappe.utils.generate_hash(length=40)
     hours = frappe.utils.cint(frappe.db.get_single_value(M["SF"]["SETTINGS_DT"], "token_hours")) or M["SF"]["TOKEN_HOURS"]
     now = frappe.utils.now_datetime()
-    station = M["arg"](M, "operator") or user
+    # The station login the token is bound to: the signed-in person (web MES), or the AppSmith user's email.
+    station = frappe.session.user if frappe.session.user not in M["SF"]["API_USERS"] else (M["arg"](M, "operator") or user)
     doc = frappe.get_doc({"doctype": M["SF"]["SESSION_DT"], "token_hash": frappe.utils.sha256_hash(tok), "user": user,
                           "employee": emp["id"], "employee_name": emp["name"], "station_user": station,
                           "issued_on": now, "expires_on": frappe.utils.add_to_date(now, hours=hours), "revoked": 0})
@@ -163,14 +171,24 @@ def mes_issue_token(M, user, emp):
 def mes_operator(M, need=None):
     """The shopfloor person behind this call; their ERPNext roles decide what they may do.
     Token mode off (default): Appsmith sends its logged-in user's email as `operator`; it must be an enabled ERPNext
-    user. Token mode on: the person comes from the server-side session of the `operator_token` issued at badge-in
+    user. A call made with a person's own ERPNext session (the web MES) acts for that signed-in user only. Token mode on: the person comes from the server-side session of the `operator_token` issued at badge-in
     (Employee > User ID of the badge); an `operator` in the body that is not the session's station user is refused."""
     email = M["arg"](M, "operator")
+    caller = frappe.session.user
+    # Web MES (2026-12-09): a call made with a person's own ERPNext session (not the MES API user) acts for that
+    # person. The `operator` in the body may only repeat the signed-in user, so nobody can act as someone else.
+    personal = caller not in M["SF"]["API_USERS"]
+    if personal:
+        if email and email != caller:
+            frappe.throw("Operator %s is not the signed-in user %s" % (email, caller), frappe.PermissionError)
+        email = caller
     if M["token_mode"](M):
         s = M.get("session") or M["token_session"](M)
         if not s:
             frappe.throw("Scan your ID badge to sign in: there is no valid operator session for this station",
                          frappe.PermissionError)
+        if personal and caller not in (s.station_user, s.user):
+            frappe.throw("This badge session belongs to another station login", frappe.PermissionError)
         if email and email not in (s.station_user, s.user):
             frappe.throw("Operator %s is not the operator signed in with this badge session" % (email,), frappe.PermissionError)
         M["session"] = s
