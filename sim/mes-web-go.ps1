@@ -31,7 +31,28 @@ if ($branch -ne "claude/lucid-faraday-1te689") {
     exit 1
 }
 
-Step "memory before"            { docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}" }
+# Docker on a PC short of memory can freeze (docker ps never returns). Check it answers before doing anything.
+function DockerAnswers([int]$seconds) {
+    $job = Start-Job { docker ps -q 2>&1 | Out-Null; $LASTEXITCODE }
+    if (Wait-Job $job -Timeout $seconds) { $rc = Receive-Job $job; Remove-Job $job; return ($rc -eq 0) }
+    Stop-Job $job; Remove-Job $job -Force; return $false
+}
+function Memory($title) {
+    Write-Host "`n===== $title" -ForegroundColor Cyan
+    $job = Start-Job { docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}" 2>&1 }
+    if (Wait-Job $job -Timeout 60) { Receive-Job $job | Out-Default } else { Write-Host "(docker stats did not answer in 60 s; skipped)" }
+    Remove-Job $job -Force
+}
+
+Write-Host "`n===== Docker answers?" -ForegroundColor Cyan
+if (-not (DockerAnswers 30)) {
+    Write-Host "Docker does not answer (docker ps hangs or fails). Docker is frozen, usually WSL out of memory." -ForegroundColor Red
+    Write-Host "Fix: run  wsl --shutdown , quit and reopen Docker Desktop, wait for 'Engine running', then run this script again." -ForegroundColor Red
+    Stop-Transcript | Out-Null
+    exit 1
+}
+Write-Host "ok"
+Memory "memory before"
 Step "stop AppSmith (sim MES)"  { python sim/erpsim.py mes-down }
 Step "build the sim image"      { python sim/erpsim.py build }
 Step "start the sim"            { python sim/erpsim.py up }
@@ -43,6 +64,6 @@ if (-not $SkipTests) {
     Step "MES OEE vs simulator OEE" { python sim/simsession.py mes-oee-test @nb }
     Step "end-to-end test"          { python sim/simsession.py e2e-test @nb }
 }
-Step "memory after"             { docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}" }
+Memory "memory after"
 Write-Host "`nALL DONE. Open http://localhost:8010/mes/ and sign in with your ERPNext login." -ForegroundColor Green
 Stop-Transcript | Out-Null
