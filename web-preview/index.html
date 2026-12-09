@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<!--
+  Static preview of the web MES pages: renders the page files extracted from the AppSmith export
+  (repos/mes_web/mes_web/pages/<slug>.{css,html,js}) with the same bridge and toolbar ERPNext serves
+  (repos/mes_web/mes_web/web/mes-bridge.js, mes-ui.js). No ERPNext, Frappe or AppSmith needed.
+
+  Open it: double-click this file, or from the repo folder run  python -m http.server 8090  and go to
+  http://localhost:8090/web-preview/ . Pick a page; the widgets' own page menus also work.
+
+  ERPNext is not connected: every /api/method/* call is answered here. The Plant Dashboard gets the sample data the
+  page tests use (appsmith/tools/samples.js); the other pages show their "cannot reach ERPNext" state.
+  Add ?mode=error to see the Plant Dashboard's error state too.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MES · web preview</title>
+<style id="preview-home-css">
+  body.home { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f4f5f7; color: #1d2433; }
+  .home main { max-width: 760px; margin: 40px auto; padding: 0 16px; }
+  .home h1 { font-size: 22px; margin: 0 0 4px; }
+  .home p { color: #667085; margin: 4px 0 18px; }
+  .home ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .home a.card { display: block; padding: 14px 16px; background: #fff; border: 1px solid #e3e6ea; border-radius: 10px;
+                 color: inherit; text-decoration: none; }
+  .home a.card:hover { border-color: #2563eb; }
+  .home a.card small { display: block; color: #667085; margin-top: 2px; }
+  .home code { background: #e9ecf1; padding: 1px 5px; border-radius: 4px; }
+  .home .err { color: #b91c1c; font-weight: 600; }
+</style>
+<script>
+  // Folder paths, relative to this file.
+  var PAGES_DIR = "../repos/mes_web/mes_web/pages/";
+  var WEB_DIR = "../repos/mes_web/mes_web/web/";
+  var SAMPLES = "../appsmith/tools/samples.js";
+</script>
+<script src="../repos/mes_web/mes_web/pages/pages.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  "use strict";
+  var params = new URLSearchParams(location.search);
+  var slug = params.get("mes_page");
+  var manifest = window.MES_PAGES;
+
+  if (!manifest) {
+    document.body.className = "home";
+    document.body.innerHTML = '<main><h1>MES web preview</h1><p class="err">Cannot find ' + PAGES_DIR +
+      'pages.js. Run <code>python appsmith/tools/extract_pages.py</code> in the repo folder, and keep this file in ' +
+      '<code>web-preview/</code>.</p></main>';
+    return;
+  }
+  var page = manifest.pages.find(function (p) { return p.slug === slug; });
+
+  // ---------------------------------------------------------------- home: the page list
+  if (!page) {
+    document.body.className = "home";
+    document.body.innerHTML = '<main><h1>MES web preview</h1>' +
+      '<p>The ' + manifest.pages.length + ' MES pages from <code>' + manifest.export + '</code>, rendered from the extracted files ' +
+      'with the web MES bridge. ERPNext is not connected: the Plant Dashboard shows sample data, the other pages their ' +
+      'offline state.</p><ul>' + manifest.pages.map(function (p) {
+        return '<li><a class="card" href="?mes_page=' + encodeURIComponent(p.slug) + '">' + p.name +
+          '<small>' + p.slug + (p.camera ? ' · camera scan' : '') + '</small></a></li>';
+      }).join("") + '</ul><p>Plant Dashboard views: <a href="?mes_page=plant-dashboard&view=machines">machines</a> · ' +
+      '<a href="?mes_page=plant-dashboard&ws=P1-DRL-01">one machine</a> · ' +
+      '<a href="?mes_page=plant-dashboard&mode=error">offline</a></p></main>';
+    return;
+  }
+
+  // ---------------------------------------------------------------- one page, as ERPNext serves it
+  document.title = "MES · " + page.name + " (preview)";
+  document.getElementById("preview-home-css").remove();
+  var mode = params.get("mode") || "data";
+
+  window.__MES_WEB__ = {
+    user: "preview@example.com", full_name: "Preview", csrf: "preview", desk: "#", login: "index.html",
+    base: "index.html", route: "query",
+    page: page.name, slug: page.slug, events: page.events, camera: page.camera,
+    pages: manifest.pages.map(function (p) { return { name: p.name, slug: p.slug }; }),
+  };
+
+  // Answer ERPNext here (before the bridge loads, so its fetch() calls land in this function).
+  var realFetch = window.fetch;
+  window.fetch = function (url, opts) {
+    var m = /\/api\/method\/([A-Za-z0-9_.]+)/.exec(String(url));
+    if (!m) return realFetch.apply(this, arguments);
+    var S = window.MES_SAMPLES || {};
+    var method = m[1], status = 417,
+      body = { exc_type: "ValidationError", exception: "frappe.exceptions.ValidationError: Preview: ERPNext is not connected" };
+    if (method === "logout") { status = 200; body = { message: "ok" }; }
+    else if (mode !== "error" && method === "mes_sf_dashboard" && S.SAMPLE) { status = 200; body = { message: S.SAMPLE }; }
+    else if (mode !== "error" && method === "mes_oee_dashboard" && S.OEE_SAMPLE) { status = 200; body = { message: S.OEE_SAMPLE }; }
+    else if (mode !== "error" && method === "mes_oee_board" && S.BOARD_SAMPLE) { status = 200; body = { message: S.BOARD_SAMPLE }; }
+    console.info("[preview] " + method + " -> " + status, opts && opts.body ? opts.body : "");
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        resolve(new Response(JSON.stringify(body), { status: status, headers: { "Content-Type": "application/json" } }));
+      }, 150);
+    });
+  };
+
+  var css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = PAGES_DIR + page.slug + ".css";
+  document.head.appendChild(css);
+  document.body.insertAdjacentHTML("afterbegin", page.html);
+
+  // samples.js is a Node module (module.exports = {...}); give it a module object to fill.
+  window.module = { exports: {} };
+  var scripts = [SAMPLES, WEB_DIR + "mes-bridge.js", WEB_DIR + "mes-ui.js", PAGES_DIR + page.slug + ".js"];
+  (function next(i) {
+    if (i === 1) { window.MES_SAMPLES = window.module.exports; delete window.module; }
+    if (i >= scripts.length) return;
+    var s = document.createElement("script");
+    s.src = scripts[i];
+    s.onload = function () { next(i + 1); };
+    s.onerror = function () {
+      if (i === 0) { next(1); return; }            // no samples: every call answers "not connected"
+      document.body.insertAdjacentHTML("afterbegin", '<p style="color:#b91c1c;font:14px system-ui;padding:12px">Could not load ' +
+        scripts[i] + '. Keep this file in web-preview/ of the repo.</p>');
+    };
+    document.body.appendChild(s);
+  })(0);
+})();
+</script>
+</body>
+</html>

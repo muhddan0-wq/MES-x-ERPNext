@@ -21,9 +21,13 @@
   const listeners = [];
   const replies = [];
 
+  // Routing: ERPNext serves /mes/<slug>?params. The static preview (web-preview/index.html) is one file, so there the
+  // page goes in the query instead (CFG.route === "query": index.html?mes_page=<slug>&params).
+  const QUERY_ROUTE = CFG.route === "query";
+
   function parseQuery() {
     const q = {};
-    new URLSearchParams(location.search).forEach((v, k) => { q[k] = v; });
+    new URLSearchParams(location.search).forEach((v, k) => { if (!(QUERY_ROUTE && k === "mes_page")) q[k] = v; });
     return q;
   }
 
@@ -123,6 +127,7 @@
       qs.set(k, typeof v === "object" ? JSON.stringify(v) : String(v));
     });
     const s = qs.toString();
+    if (QUERY_ROUTE) return (CFG.base || "index.html") + "?mes_page=" + encodeURIComponent(hit.slug) + (s ? "&" + s : "");
     return (CFG.base || "/mes/") + hit.slug + (s ? "?" + s : "");
   }
 
