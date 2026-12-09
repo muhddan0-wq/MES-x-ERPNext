@@ -9,7 +9,7 @@ see the [V2 simulation guide](V2-SIMULATION-GUIDE.md).
 |---|---|
 | Sim console | http://localhost:8010/sim-console |
 | Sim ERPNext desk (the documents) | http://localhost:8010/app |
-| Sim MES (AppSmith, OEE) | http://localhost:8082 |
+| Sim MES (web MES, OEE) | http://localhost:8010/mes/ (AppSmith copy, optional: http://localhost:8082) |
 | Live ERPNext / live MES | 8000 / 8081: **never used by the simulator** |
 
 The default generator is **`good_day`, seed 1**, in the console, the CLI (`simsession.py generate`) and the
@@ -23,6 +23,9 @@ python sim/erpsim.py up
 ```powershell
 python sim/erpsim.py runner-up
 ```
+The MES pages are served by the sim ERPNext itself at http://localhost:8010/mes/ (installed once with
+`python sim/erpsim.py mes-web-setup`). Only if you want the older AppSmith copy (2–3 GB of memory):
+
 ```powershell
 python sim/erpsim.py mes-up
 ```
@@ -85,7 +88,7 @@ Stop or Reset sim; the data stays either way, but Reset deletes it.
 
 ## 8. See the OEE in the MES
 
-1. Open http://localhost:8082 (the sim MES, not 8081). Sign in with `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` from
+1. Open http://localhost:8010/mes/plant-dashboard (the web MES; or the AppSmith copy on 8082, never 8081). Sign in with `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` from
    `F:\ERPsessions\erpsim\mesbox\mesbox-sim.env` (outside git).
 2. Go to **Plant Dashboard** → **Machines** and pick the day you simulated (**Yesterday** for the last working day).
 3. The plant line and the per-machine tiles show A × P × Q = OEE from the same mes_oee engine as the console. The MES

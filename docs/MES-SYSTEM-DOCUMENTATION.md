@@ -113,6 +113,7 @@ had to pass its tests before the next began, and ended with a progress-log entry
 ```
  Browser (operator / supervisor / planner)
    │  http://localhost:8081  (live)      http://localhost:8082  (simulator copy)
+   │  (simulator, since 2026-12-09: the web MES at http://localhost:8010/mes/, see below and docs/MES-WEB.md)
    ▼
  AppSmith CE v2.7.2 ── 9 pages, each = 1 custom widget (sandboxed iframe) + 1 REST query "Erp"
    │  Erp query runs on the AppSmith server with the token stored in datasource "ERPNext"
@@ -135,6 +136,9 @@ the `mes_*` endpoint contract (JSON in, JSON out) and the ERPNext document contr
 ### 4.2 Why it is built this way
 
 - **Secrets stay on the server side.** The browser never sees the ERPNext API key. Only AppSmith's server holds it.
+  In the web MES (`repos/mes_web`, pages at `<ERPNext>/mes/<page>`) there is no key in the path at all: the same
+  widgets call ERPNext with the signed-in person's session, and `mes_operator` binds the operator to that person
+  (docs/MES-WEB.md).
 - **Rules live in one place.** The widgets only display and send. Every check runs in an ERPNext server script
   using ERPNext's own methods, so ERPNext's stock validation still applies.
 - **Idempotent setup.** The installer can run any number of times and converges to the same state.
@@ -545,7 +549,8 @@ Concurrency is handled on the server:
 
 ### 8.4 The simulator and the MES
 
-The simulator (`sim/`) is a separate, disposable ERPNext copy on port **8010**, with its own MES copy on **8082**.
+The simulator (`sim/`) is a separate, disposable ERPNext copy on port **8010**, with its own MES: the web MES served by
+the sim ERPNext at **8010/mes/** (same pages without AppSmith, [MES-WEB.md](MES-WEB.md)), or the AppSmith copy on **8082**.
 The live system is on **8000** (ERPNext) and **8081** (MES). The simulator's scripts refuse to touch the live
 ports, volumes or database (`sim/erpsim.py` guards). Its purpose is to produce realistic data:
 

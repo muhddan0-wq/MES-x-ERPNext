@@ -40,7 +40,8 @@ Neither needs anything beyond Python 3 and Docker. The browser checks also need 
                                                       runner  same image; ticks the generator every 2 s
  browser                                              db      MariaDB 11.8, DB _erpsim_sim
    :8010/sim-console  (sim controls, OEE card)        redis-cache, redis-queue
-   :8082              (the MES on the sim)         project "erpsim-mes" (sim/mes/docker-compose.yml, port 8082)
+   :8010/mes/         (the web MES on the sim)        served by the sim bench itself (app mes_web), no container
+   :8082              (optional AppSmith MES)      project "erpsim-mes" (sim/mes/docker-compose.yml, port 8082)
                                                       AppSmith with the unchanged MES app, datasource → :8010
  ─ never written ──────────────────────────────────────────────────────────────────────────────────────────────
    live ERPNext   project comp_demo, site frontend, port 8000   (read-only SELECTs for fingerprints only)
@@ -58,7 +59,9 @@ Neither needs anything beyond Python 3 and Docker. The browser checks also need 
 - **Runner service** (Compose service `runner`). Ticks the active session's generator with no terminal open. It talks
   to the sim DB and redis directly: no API key, no Docker socket, no published port. Since Phase 13 its heartbeat also
   counts failed ticks. Resets stay on the host, because they need Docker.
-- **The MES on the simulator.** A second AppSmith on 8082, installed by the same box installer as the live MES, with
+- **The MES on the simulator.** Since 2026-12-09 the **web MES**: the same 9 pages served by the sim ERPNext at
+  <http://localhost:8010/mes/> (app `repos/mes_web`, signed in with the ERPNext login, calls run as that person; no
+  AppSmith, about zero extra memory). See [MES-WEB.md](MES-WEB.md). The older option, still kept as a fallback: a second AppSmith on 8082, installed by the same box installer as the live MES, with
   its datasource on the sim (`host.docker.internal:8010`). The MES app itself is unchanged and has no simulator
   controls (owner decision).
 - **`mes_oee`** (`repos/mes_oee`, version 0.2.0). Installed on the sim. The sim console's OEE card runs its engine on
@@ -118,7 +121,8 @@ python sim/erpsim.py up
   `build-context`, `build`, `dump-live` (a read-only dump), `init-site`, `sanitise` and `snapshot`. Then, as in
   Phases 3 and 11:
   - `python sim/simsession.py install --migrate` installs the sim apps and the mes_oee rule;
-  - `python sim/erpsim.py mes-init` and `mes-up` start the sim MES; `mes-setup` installs it;
+  - `python sim/erpsim.py mes-init` writes the sim MES settings; `mes-web-setup` installs the web MES (8010/mes);
+    optionally `mes-up` + `mes-setup` for the AppSmith copy on 8082 (2–3 GB of memory);
   - take a new baseline with zero sessions (`python sim/erpsim.py snapshot`);
   - check with `python sim/erpsim.py fingerprint --target sim --compare F:\ERPsessions\erpsim\baseline\baseline-fingerprint.json`.
 - **Every day:**
@@ -149,7 +153,7 @@ banner, and the live MES must not be able to reach the sim by mistake.
 | You want | Open | It reads |
 |---|---|---|
 | The real factory | the live MES, <http://localhost:8081> | live ERPNext (8000) |
-| Simulated data | the sim MES, <http://localhost:8082> (sign in with `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` from `mesbox-sim.env`) | the sim (8010) |
+| Simulated data | the web MES, <http://localhost:8010/mes/>, or the AppSmith copy <http://localhost:8082> (sign in with `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` from `mesbox-sim.env`) | the sim (8010) |
 | Simulator controls | the sim console, <http://localhost:8010/sim-console> | the sim (8010) |
 
 - "Switching" means opening the other URL. Both MES copies are the same app: the same pages and the same
@@ -330,7 +334,9 @@ node appsmith/tools/check_pages.js
   the runner ticks a run: the runner line, and after a manual breakdown the waiting operation, the re-plan count and
   the absorbed event. It needs an idle sim, performs two resets, and takes ~3 min.
 - `check_pages.js` is the MES page smoke test.
-- `mes-oee-test` and `e2e-test` also run `sim/tools/mes_dashboard_check.js` against 8082.
+- `mes-oee-test` and `e2e-test` also run `sim/tools/mes_dashboard_check.js`: against AppSmith on 8082 when it runs,
+  else the web MES on 8010 (`ERPSIM_MES=web|appsmith` picks one). `mes-web-verify` checks the web MES (read-only);
+  `check_web_pages.js` is its smoke test with mocked replies.
 
 **Read-only checks of live** (allowed at any time):
 - `python sim/erpsim.py fingerprint --target live`;

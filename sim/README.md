@@ -390,7 +390,33 @@ repeatably (`erpsim_session/generator_rules.py` is the pure planner, `generator.
   retried ticks; seeded loss runs repeated across a reset with identical events and OEE; ERPNext documents; ends
   with a reset).
 
-## The MES on the simulator (Phase 11)
+## The web MES on the simulator (2026-12-09)
+
+The same 9 MES pages, served by the sim ERPNext itself at **<http://localhost:8010/mes/>** (Frappe app
+`repos/mes_web`, a sim app like `mes_oee`): sign in with the ERPNext login, and every call runs as that person with
+the session cookie and CSRF token. No AppSmith, no extra container, about zero extra memory; no API key in the browser.
+Details, design, identity changes and risks: [docs/MES-WEB.md](../docs/MES-WEB.md).
+
+```powershell
+python sim/erpsim.py mes-web-setup
+```
+```powershell
+python sim/erpsim.py mes-web-verify
+```
+
+- `mes-web-setup` (after `build` + `up`): checks the extracted pages match the AppSmith export, installs `mes_web` on
+  `sim.localhost`, runs `mesbox.py web` on the host with `mesbox-sim.env` (MES server scripts with the session-bound
+  prelude, the MES API user, the admin and sample ERPNext logins), then `mes-web-verify`.
+- `mes-web-verify` (read-only): signed out → login; signed in, all 9 pages answer 200 with no API key, secret or
+  `localhost:8000`; a call acts for the signed-in user and one naming another operator is refused; the installed
+  prelude is session-bound; then every page in Chromium (`appsmith/tools/check_web_live.js`, `--no-browser` skips it).
+- The page code is extracted from `appsmith/app/MES_TEST.json` by `python appsmith/tools/extract_pages.py` (then
+  `build` + `up`); `mes-web-setup` refuses stale pages.
+- Take a `snapshot` after the first `mes-web-setup`, so resets keep it (a reset says so when the baseline lacks it).
+- Tests (`mes-oee-test`, `e2e-test`, `f0-test`) use AppSmith when it runs on 8082, else the web MES;
+  `ERPSIM_MES=web|appsmith` picks one.
+
+## The AppSmith MES on the simulator (Phase 11, optional fallback)
 
 A second, unchanged copy of the MES app runs in its own AppSmith on **<http://localhost:8082>**, installed by the box
 installer (`box/setup/mesbox.py`) against the sim ERPNext. The live MES (8081) and live ERPNext (8000) are not
