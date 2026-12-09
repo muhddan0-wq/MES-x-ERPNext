@@ -461,8 +461,9 @@ def ensure_api_user(erp, s, state):
         else:
             log(f"ok    user {email}")
     saved = state.get("api_user") or {}
-    if saved.get("erp") == s["erp_internal"] and saved.get("email") == email \
-            and key_works(s, saved.get("key", ""), saved.get("secret", "")) == email:
+    # Reuse a saved key whenever it still works on this ERPNext (the web install reaches it at another address than
+    # the AppSmith setup container does). A new key would rotate the secret and break the other installer's copy.
+    if saved.get("email") == email and key_works(s, saved.get("key", ""), saved.get("secret", "")) == email:
         log("ok    reusing its API key")
         return saved["key"], saved["secret"]
     res = erp.method("frappe.core.doctype.user.user.generate_keys", user=email) or {}
@@ -986,8 +987,8 @@ def run_accounts(appsmith=True):
 
 def run_web():
     """The web MES (mes_web app, pages at <ERPNext>/mes/<page>): the ERPNext half of `setup`, without AppSmith.
-    The dedicated MES API user stays in the scripts' API_USERS (so an AppSmith MES on the same site keeps working),
-    but no key is made for it here: the web pages call ERPNext with the signed-in person's session."""
+    The dedicated MES API user and its key are kept (setup state file), for tools and an AppSmith MES on the same site;
+    the web pages never use them: they call ERPNext with the signed-in person's session."""
     s = load_settings()
     erp, who = connect(s)
     if not who["admin"]:
@@ -1000,7 +1001,13 @@ def run_web():
     for spec in mes_schema.CHILD_DOCTYPES + mes_schema.DOCTYPES:
         ensure_doctype(erp, spec)
     ensure_read_roles(erp)
-    api_users = [s["api_user_email"]] if s["api_user_mode"] == "dedicated" else [who["user"]]
+    if s["api_user_mode"] == "dedicated":
+        # Kept for integrations and test tools (the sim's simsession.py) and for an AppSmith MES on the same site.
+        # Its key stays in the setup state file; the web pages never see it.
+        ensure_api_user(erp, s, load_state())
+        api_users = [s["api_user_email"]]
+    else:
+        api_users = [who["user"]]
     ensure_server_scripts(erp, site, api_users)
     ensure_accounts(erp, s, appsmith=False)
     check_operator(erp, s["admin_email"])

@@ -1,7 +1,9 @@
 // Phase 11: the MES Plant Dashboard's machine view on the SIM MES (AppSmith on 8082), checked in a real browser.
 //
-//   node sim/tools/mes_dashboard_check.js <sim MES env file> <expected.json> [shot-dir]
+//   node sim/tools/mes_dashboard_check.js <sim MES env file> <expected.json> [shot-dir] [appsmith|web]
 //
+// web (2026-12-09): the web MES served by the sim ERPNext itself, http://localhost:8010/mes/plant-dashboard, signed in
+// with ERPNext's login (the same admin email and password). appsmith (default): AppSmith on 8082, as below.
 // Signs in to http://localhost:8082 as the sim MES admin (MES_ADMIN_EMAIL / MES_ADMIN_PASSWORD from the env file,
 // which stays outside git; the password is never printed), opens the Plant Dashboard with ?view=machines&range=yesterday
 // and checks every machine tile against expected.json (written by `python sim/simsession.py mes-oee-test` from
@@ -10,14 +12,22 @@
 // Needs playwright-core (PLAYWRIGHT_CORE=<path>) and Chrome (CHROME_PATH, default the Windows install).
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+let chromium, launchOpts = {};
+if (process.env.PLAYWRIGHT_CORE) {
+  ({ chromium } = require(process.env.PLAYWRIGHT_CORE));
+  launchOpts = { executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' };
+} else {
+  ({ chromium } = require('playwright'));
+}
 
-const [envFile, expFile, shotDir] = process.argv.slice(2);
+const [envFile, expFile, shotDirArg, modeArg] = process.argv.slice(2);
+const shotDir = shotDirArg && shotDirArg !== '-' ? shotDirArg : null;
+const WEB = modeArg === 'web';
 if (!envFile || !expFile) { console.error('usage: mes_dashboard_check.js <env> <expected.json> [shots]'); process.exit(2); }
 const env = Object.fromEntries(fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l) => l.includes('=') && !l.startsWith('#'))
   .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
 const exp = JSON.parse(fs.readFileSync(expFile, 'utf8'));
-const BASE = 'http://localhost:8082';
+const BASE = WEB ? 'http://localhost:8010' : 'http://localhost:8082';
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 
 const pct = (f) => (f === null || f === undefined ? '–' : Math.round(100 * f) + '%');
@@ -42,12 +52,18 @@ async function widgetFrame(page, selector, timeoutMs) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
+  const browser = await chromium.launch(launchOpts);
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   try {
+    let url;
+    if (WEB) {
+      const login = await page.request.post(BASE + '/api/method/login', { data: { usr: env.MES_ADMIN_EMAIL, pwd: env.MES_ADMIN_PASSWORD } });
+      check('signed in to the sim ERPNext (8010) as the MES admin', login.ok(), { status: login.status() });
+      url = BASE + '/mes/plant-dashboard?view=machines&range=yesterday';
+    } else {
     await page.goto(BASE + '/user/login', { waitUntil: 'domcontentloaded' });
     await page.request.get(BASE + '/api/v1/users/me');
     const xsrf = ((await ctx.cookies(BASE)).find((c) => c.name === 'XSRF-TOKEN') || {}).value || '';
@@ -62,7 +78,8 @@ async function widgetFrame(page, selector, timeoutMs) {
     const app = apps.find((a) => a.name === 'MES');
     const pages = (await (await page.request.get(BASE + '/api/v1/pages?applicationId=' + app.id + '&mode=PUBLISHED')).json()).data;
     const pd = (pages.pages || pages).find((p) => p.name === 'Plant Dashboard');
-    const url = `${BASE}/app/${app.slug || 'mes'}/${pd.slug || 'plant-dashboard'}-${pd.id}?view=machines&range=yesterday`;
+    url = `${BASE}/app/${app.slug || 'mes'}/${pd.slug || 'plant-dashboard'}-${pd.id}?view=machines&range=yesterday`;
+    }
     console.log('open', url);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     const frame = await widgetFrame(page, '.mv-tile', 120000);

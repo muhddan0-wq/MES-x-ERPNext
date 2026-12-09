@@ -86,7 +86,8 @@ Time-driven production generator (Phase 10); see docs/SIMULATOR-WALKTHROUGH.md:
                                 reset (identical events and OEE); ends with a reset
   workflow-step / workflow-run take --allow-over-speed: a produce faster than the running time allows is refused
 
-The MES on the simulator (Phase 11; AppSmith on 8082, managed by python sim/erpsim.py mes-*):
+The MES on the simulator: the web MES at http://localhost:8010/mes/ (python sim/erpsim.py mes-web-*), or AppSmith on
+8082 (mes-*) when it runs; ERPSIM_MES=web|appsmith picks one. Tests use whichever answers (AppSmith first):
   f0-test                       MES roadmap F0 acceptance: andon -> Downtime Entry (open, shared, idempotent close),
                                 get_oee by reason, Quality from a confirmed Scrap defect, operator token refusals
   mes-oee-test [--wo WO] [--no-browser]
@@ -2790,9 +2791,7 @@ MES_TEST_PRESET, MES_TEST_SEED = "breakdown_prone", 3      # 3.7 h of simulated 
 
 def mes_api(method: str, body: dict | None = None):
     """Call an MES API method on the sim as the sim MES's own API user (its key from the sim MES setup state)."""
-    state = json.loads(subprocess.run(["docker", "run", "--rm", "-v", "erpsim_mes_setup_state:/state:ro", E.HELPER_IMAGE,
-                                       "cat", "/state/mesbox.json"], capture_output=True, check=True).stdout)
-    api = state["api_user"]
+    api = E.mes_state()["api_user"]      # AppSmith setup volume, else the web MES install's host state
     req = urllib.request.Request(f"{E.SIM_URL}/api/method/{method}", data=json.dumps(body or {}).encode(), method="POST",
                                  headers={"Authorization": f"token {api['key']}:{api['secret']}",
                                           "Content-Type": "application/json"})
@@ -2903,9 +2902,7 @@ def cmd_f0_test(args) -> None:
     (`reset --stop-active` first). Writes only to the sim; MES Shopfloor Settings and the Employee link it changes are
     restored at the end. Evidence: F:\\ERPsessions\\erpsim\\evidence\\f0-test-*.json."""
     results = []
-    state = json.loads(subprocess.run(["docker", "run", "--rm", "-v", "erpsim_mes_setup_state:/state:ro", E.HELPER_IMAGE,
-                                       "cat", "/state/mesbox.json"], capture_output=True, check=True).stdout)
-    api = state["api_user"]
+    api = E.mes_state()["api_user"]      # AppSmith setup volume, else the web MES install's host state
     hdr = {"Authorization": f"token {api['key']}:{api['secret']}", "Content-Type": "application/json"}
 
     def mes(method: str, body: dict | None = None, http: str = "POST"):
@@ -3124,8 +3121,8 @@ def _cmd_mes_oee_test(args) -> None:
         E.guard_all(need_running=True)
         if call("environment", "GET")["active_session"]:
             raise SystemExit("an active session exists; run `reset --stop-active` first")
-        ver = E.cmd_mes_verify(argparse.Namespace())
-        record("sim MES answers on 8082, its datasource is the sim (8010), the imported app names no port 8000",
+        ver = E.mes_verify_current(argparse.Namespace())
+        record(f"sim MES ({E.mes_mode()}) answers and calls only the sim (8010); nothing names port 8000",
                ver["ok"], datasource=ver["datasource_urls"], mentions_8000=ver["export_mentions_8000"])
         day = _last_workday(dt.date.today())
         start = dt.datetime.combine(day, dt.time(8, 0))
@@ -3187,16 +3184,16 @@ def _cmd_mes_oee_test(args) -> None:
         if os.environ.get("PLAYWRIGHT_CORE") and not args.no_browser:
             shots = E.EVIDENCE_DIR / "phase11-mes-shots"
             pr = subprocess.run(["node", str(Path(__file__).parent / "tools" / "mes_dashboard_check.js"), str(E.MES_ENV),
-                                 str(exp_path), str(shots)], capture_output=True, text=True, encoding="utf-8",
+                                 str(exp_path), str(shots), E.mes_mode()], capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=600)
             enc = sys.stdout.encoding or "utf-8"      # a Windows console / redirect is often cp1252
             print(((pr.stdout or "")[-4000:] + (pr.stderr or "")[-2000:]).encode(enc, "replace").decode(enc))
-            record("the sim MES page (8082) shows the same figures in the machine tiles and the detail",
+            record(f"the sim MES page ({E.mes_mode()}) shows the same figures in the machine tiles and the detail",
                    pr.returncode == 0, rc=pr.returncode, shots=str(shots),
                    checks=[l for l in pr.stdout.splitlines() if l.startswith(("PASS", "FAIL"))][:30])
         res_reset = reset_environment(stop_active=True)
         record("after the reset the sim is idle with no session", res_reset["sessions_wiped"], seconds=res_reset["seconds"])
-        ver2 = E.cmd_mes_verify(argparse.Namespace())
+        ver2 = E.mes_verify_current(argparse.Namespace())
         after = mes_api("mes_oee_board", {"days": 1})
         wos = mes_api("mes_work_orders", {})
         record("after the reset the sim MES still works: datasource, key, mes_oee_board and mes_work_orders answer",
@@ -3726,9 +3723,7 @@ def _secret_values() -> dict:
             if v and len(v) >= 8 and any(t in k.upper() for t in ("KEY", "SECRET", "PASSWORD", "TOKEN")):
                 out[f"{path.name}:{k}"] = v
     try:
-        state = json.loads(subprocess.run(["docker", "run", "--rm", "-v", "erpsim_mes_setup_state:/state:ro",
-                                           E.HELPER_IMAGE, "cat", "/state/mesbox.json"], capture_output=True,
-                                          check=True).stdout)
+        state = E.mes_state()
         for k in ("key", "secret"):
             if (state.get("api_user") or {}).get(k):
                 out[f"mesbox.json:api_user.{k}"] = state["api_user"][k]
@@ -4671,9 +4666,9 @@ def cmd_e2e_test(args) -> None:
                                                   for k in ("availability", "performance", "quality", "oee")}})
             shots = E.EVIDENCE_DIR / "phase13-mes-shots"
             pr = subprocess.run(["node", str(Path(__file__).parent / "tools" / "mes_dashboard_check.js"),
-                                 str(E.MES_ENV), str(exp_path), str(shots)], capture_output=True, text=True,
+                                 str(E.MES_ENV), str(exp_path), str(shots), E.mes_mode()], capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=600)
-            record(12, "the sim MES page on 8082 (Plant Dashboard, machines view, in Chrome) shows the same figures",
+            record(12, f"the sim MES page ({E.mes_mode()}: Plant Dashboard, machines view, in Chrome) shows the same figures",
                    pr.returncode == 0, rc=pr.returncode, shots=str(shots),
                    checks=[l for l in pr.stdout.splitlines() if l.startswith(("PASS", "FAIL"))][:30])
 
@@ -4749,7 +4744,7 @@ def cmd_e2e_test(args) -> None:
             code = urllib.request.urlopen("http://localhost:8081/", timeout=30).status
         except Exception as e:                            # noqa: BLE001
             code = f"{type(e).__name__}: {e}"
-        ver = E.cmd_mes_verify(argparse.Namespace())
+        ver = E.mes_verify_current(argparse.Namespace())
         record(15, "the live MES on 8081 answers (GET / = 200, the only contact); the sim MES names no port 8000",
                code == 200 and ver["ok"] and not ver["export_mentions_8000"], live_mes=code,
                sim_mes_datasource=ver["datasource_urls"])
@@ -4957,7 +4952,7 @@ def main() -> None:
     s = sub.add_parser("safety-test"); s.add_argument("--wo"); s.set_defaults(fn=cmd_safety_test)
     s = sub.add_parser("e2e-test", help="Phase 13: the brief's 15 steps in one session; ends with a reset")
     s.add_argument("--wo")
-    s.add_argument("--no-browser", action="store_true", help="skip the page check on 8082")
+    s.add_argument("--no-browser", action="store_true", help="skip the MES page check in Chrome (web MES or AppSmith)")
     s.set_defaults(fn=cmd_e2e_test)
     s = sub.add_parser("failure-test", help="Phase 13: the brief's failure tests not covered elsewhere; ends with a reset")
     s.add_argument("--wo")
@@ -4965,7 +4960,7 @@ def main() -> None:
     sub.add_parser("f0-test").set_defaults(fn=cmd_f0_test)
     s = sub.add_parser("mes-oee-test")
     s.add_argument("--wo")
-    s.add_argument("--no-browser", action="store_true", help="skip the page check on 8082")
+    s.add_argument("--no-browser", action="store_true", help="skip the MES page check in Chrome (web MES or AppSmith)")
     s.set_defaults(fn=cmd_mes_oee_test)
     args = p.parse_args()
     try:
