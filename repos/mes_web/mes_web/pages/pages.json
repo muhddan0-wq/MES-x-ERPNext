@@ -1,0 +1,114 @@
+{
+ "generated_by": "appsmith/tools/extract_pages.py (do not edit)",
+ "export": "appsmith/app/MES_TEST.json",
+ "export_sha256": "6f48b65b41422c8ee2e375ae1aac788f7a345b8b126dd3207301a90366079c04",
+ "pages": [
+  {
+   "name": "Work Orders",
+   "slug": "work-orders",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "Work Order Detail",
+   "slug": "work-order-detail",
+   "events": [
+    "onCall",
+    "onNavigate"
+   ],
+   "call_allowlist": false,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "New Plan",
+   "slug": "new-plan",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "Schedule Board",
+   "slug": "schedule-board",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "Capacity",
+   "slug": "capacity",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "Workstation Queue",
+   "slug": "workstation-queue",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "Shopfloor",
+   "slug": "shopfloor",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": true,
+   "default": false
+  },
+  {
+   "name": "Plant Dashboard",
+   "slug": "plant-dashboard",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  },
+  {
+   "name": "Shopfloor Admin",
+   "slug": "shopfloor-admin",
+   "events": [
+    "onCall",
+    "onNavigate",
+    "onPref"
+   ],
+   "call_allowlist": true,
+   "camera": false,
+   "default": false
+  }
+ ]
+}
