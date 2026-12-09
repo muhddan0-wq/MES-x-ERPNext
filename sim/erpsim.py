@@ -1493,11 +1493,11 @@ def cmd_import_bundle(args) -> None:
     compose("restart", "bench", capture=False)
     log(f"ping after {wait_ping():.0f}s")
     run_sanitise_script({**os.environ, **load_env(ENV_FILE)})
-    install_sim_apps()
     log(f"bench --site {SITE} migrate (brings the baseline up to this image's apps)")
     r = bench_cmd(f"bench --site {SITE} migrate --skip-search-index", check=False, timeout=3600)
     if r.returncode:
         raise SystemExit("migrate failed: " + (r.stdout + r.stderr).decode(errors="replace")[-2000:])
+    install_sim_apps()                  # sim apps newer than the baseline (e.g. bil_ai), on the migrated schema
     bench_cmd(f"bench --site {SITE} execute erpsim_session.mes_oee_setup.ensure_rules", check=False)
     bench_cmd(f"bench --site {SITE} clear-cache")
     log("saving this install as the baseline that `reset` restores")
