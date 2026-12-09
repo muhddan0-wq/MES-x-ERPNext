@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -36,7 +37,17 @@ from pathlib import Path
 SIM_DIR = Path(__file__).resolve().parent
 REPO = SIM_DIR.parent
 COMPOSE_FILE = SIM_DIR / "docker-compose.yml"
-HOME = Path(os.environ.get("ERPSIM_HOME", r"F:\ERPsessions\erpsim"))
+def _default_home() -> Path:
+    """ERPSIM_HOME if set; else F:\\ERPsessions\\erpsim on the machine that built the sim; else ~/erpsim (a machine
+    that installed the sim from a bundle, see docs/SIM-SHARE.md)."""
+    if os.environ.get("ERPSIM_HOME"):
+        return Path(os.environ["ERPSIM_HOME"])
+    if Path(r"F:\ERPsessions").is_dir():
+        return Path(r"F:\ERPsessions\erpsim")
+    return Path.home() / "erpsim"
+
+
+HOME = _default_home()
 SECRETS_DIR = HOME / "secrets"
 ENV_FILE = SECRETS_DIR / "erpsim.env"          # DB root + Administrator password (generated)
 API_FILE = SECRETS_DIR / "sim-api.env"         # sim API user key/secret (generated)
@@ -765,14 +776,31 @@ def stream_into(container: str, script: str, src: Path, *, gunzip: bool = False,
 def cmd_init_site(args) -> None:
     """First-time load: empty erpsim stack + latest live dump -> unsanitised-then-sanitised sim site."""
     dump = Path(args.dump) if args.dump else latest_live_dump()
-    env = load_env(ENV_FILE)
+    load_env(ENV_FILE)
+    prepare_empty_site(force=args.force)
+    log(f"importing {dump / 'database.sql.gz'}")
+    t0 = time.time()
+    stream_into(SIM_DB_CONTAINER, f'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot {SIM_DB}',
+                dump / "database.sql.gz", gunzip=True)
+    log(f"import done in {time.time() - t0:.0f}s")
+    purge_retired_apps_sql()
+    pre_sanitise_sql()
+    log("extracting site files")
+    stream_into(SIM_BENCH_CONTAINER, f"tar -xf - -C {BENCH}/sites/{SITE}", dump / "files.tar", user="frappe")
+    compose("restart", "bench", capture=False)
+    log(f"ping after {wait_ping():.0f}s")
+
+
+def prepare_empty_site(*, force: bool, services: tuple[str, ...] = ()) -> None:
+    """Start the stack (all services, or only `services`), write the sentinels and a fresh sim site config with a
+    new encryption key, and create an empty sim DB and its user. Used by init-site and import-bundle."""
     guard_compose_config()
-    compose("up", "-d", capture=False)
+    compose("up", "-d", *services, capture=False)
     wait_db()
     for vol in VOLUME_PAIRS:
         guard_volume(vol, sentinel=False)
     probe = helper({"erpsim_bench_sites": "/v:ro"}, f"test -e /v/{SITE} && echo exists || echo new")
-    if probe.strip() == "exists" and not args.force:
+    if probe.strip() == "exists" and not force:
         raise SystemExit("sim site already exists in erpsim_bench_sites; use reset, or --force to reload")
 
     log("writing sentinels and site config")
@@ -796,21 +824,11 @@ def cmd_init_site(args) -> None:
         input=payload)
     guard_sites_volume("erpsim_bench_sites")
 
-    log(f"creating {SIM_DB} and importing {dump / 'database.sql.gz'}")
+    log(f"creating an empty {SIM_DB}")
     sim_sql(f"DROP DATABASE IF EXISTS `{SIM_DB}`; CREATE DATABASE `{SIM_DB}` CHARACTER SET utf8mb4 "
             f"COLLATE utf8mb4_unicode_ci; CREATE USER IF NOT EXISTS '{SIM_DB}'@'%' IDENTIFIED BY '{db_password}';"
             f" ALTER USER '{SIM_DB}'@'%' IDENTIFIED BY '{db_password}'; GRANT ALL PRIVILEGES ON `{SIM_DB}`.* "
             f"TO '{SIM_DB}'@'%'; FLUSH PRIVILEGES;", db=None)
-    t0 = time.time()
-    stream_into(SIM_DB_CONTAINER, f'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot {SIM_DB}',
-                dump / "database.sql.gz", gunzip=True)
-    log(f"import done in {time.time() - t0:.0f}s")
-    purge_retired_apps_sql()
-    pre_sanitise_sql()
-    log("extracting site files")
-    stream_into(SIM_BENCH_CONTAINER, f"tar -xf - -C {BENCH}/sites/{SITE}", dump / "files.tar", user="frappe")
-    compose("restart", "bench", capture=False)
-    log(f"ping after {wait_ping():.0f}s")
 
 
 def purge_retired_apps_sql() -> None:
@@ -872,8 +890,18 @@ def cmd_sanitise(args) -> None:
         log(f"  rc={r.returncode} {' | '.join(tail)}")
         if r.returncode:
             raise SystemExit(f"uninstall {app} failed")
-    # copy the sanitise script in and run it; the API secret comes back on stdout and goes straight to
-    # the secrets file, never to the console.
+    run_sanitise_script(env)
+    install_mes_scripts()
+    install_sim_apps()
+    bench_cmd(f"bench --site {SITE} clear-cache")
+    compose("restart", "bench", capture=False)
+    log(f"ping after {wait_ping():.0f}s")
+
+
+def run_sanitise_script(env: dict) -> None:
+    """Run bench/sanitise.py on the sim site: integrations off, banner, the sim Administrator password, a sim API
+    user with fresh keys. The API secret comes back on stdout and goes straight to the secrets file, never to the
+    console."""
     script = (SIM_DIR / "bench" / "sanitise.py").read_bytes()
     docker_exec(SIM_BENCH_CONTAINER, "mkdir -p /tmp/erpsim && cat > /tmp/erpsim/sanitise.py", user="frappe",
                 input=script)
@@ -892,11 +920,6 @@ def cmd_sanitise(args) -> None:
                             f"ERPSIM_API_USER={SIM_API_USER}\nERPSIM_URL={SIM_URL}\n" + "\n".join(creds) + "\n",
                             encoding="utf-8")
         log(f"sim API credentials written to {API_FILE}")
-    install_mes_scripts()
-    install_sim_apps()
-    bench_cmd(f"bench --site {SITE} clear-cache")
-    compose("restart", "bench", capture=False)
-    log(f"ping after {wait_ping():.0f}s")
 
 
 def install_sim_apps() -> None:
@@ -1341,6 +1364,150 @@ def cmd_guard_test(args) -> None:
         raise SystemExit(2)
 
 
+# --------------------------------------------------------------------------------------------------
+# Bundle: install the simulator on another computer (docs/SIM-SHARE.md)
+# --------------------------------------------------------------------------------------------------
+# The sim cannot be rebuilt from git alone: its image derives from the live bench image and its data from a dump of
+# the live site. `export-bundle` packs both into one folder (the image built from this checkout's sim apps, and the
+# baseline with credentials and logs removed); `import-bundle` installs that folder on a computer with only Docker,
+# Python and a clone of this repo. Nothing in the bundle is a secret: every password and key is generated on import.
+SHARE_DIR = HOME / "share"
+SHARE_TAG = "erpsim-bench:v16-share"
+BUNDLE_IMAGE = "erpsim-bench-v16.tar.gz"
+BUNDLE_BASELINE = ("database.sql.gz", "public-files.tar", "private-files.tar")
+# Rows left out of the bundled dump: password hashes and encrypted secrets (__Auth), sessions, webhook headers
+# (can carry tokens of the live webhook target) and request logs, and the access, activity and error logs.
+SCRUB_TABLES = {"__Auth", "tabSessions", "tabWebhook Header", "tabWebhook Request Log", "tabAccess Log",
+                "tabActivity Log", "tabError Log"}
+_INSERT = re.compile(rb"^INSERT INTO `([^`]+)` VALUES")
+
+
+def scrub_dump(src: Path, dst: Path) -> dict:
+    """Copy a gzipped mariadb-dump, leaving out the rows of SCRUB_TABLES (the tables stay, empty)."""
+    dropped: dict[str, int] = {}
+    skip = None
+    with gzip.open(src, "rb") as fi, gzip.open(dst, "wb", compresslevel=6) as fo:
+        for line in fi:
+            m = _INSERT.match(line)
+            if m:
+                table = m.group(1).decode()
+                skip = table if table in SCRUB_TABLES else None
+            if skip:
+                ends = line.rstrip().endswith(b";")
+                if not m:                                      # one row per line after the INSERT line
+                    dropped[skip] = dropped.get(skip, 0) + 1
+                elif ends:                                     # older format: all rows on the INSERT line
+                    dropped[skip] = dropped.get(skip, 0) + line.count(b"),(") + 1
+                if ends:
+                    skip = None
+                continue
+            fo.write(line)
+    return dropped
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 22):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_export_bundle(args) -> None:
+    """Write a bundle folder: the sim image (built from this checkout), the scrubbed baseline and bundle.json."""
+    for name in BUNDLE_BASELINE:
+        if not (BASELINE_DIR / name).exists():
+            raise SystemExit(f"{BASELINE_DIR / name} missing; run `snapshot` first")
+    out = Path(args.out) if args.out else SHARE_DIR / f"erpsim-bundle-{dt.date.today():%Y%m%d}"
+    if out.exists() and any(out.iterdir()) and not args.force:
+        raise SystemExit(f"{out} is not empty; pass --force to overwrite it")
+    (out / "baseline").mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    if not args.skip_build:
+        ctx = HOME / "build"
+        if not (ctx / "Dockerfile").exists():
+            raise SystemExit(f"no build context at {ctx}; run `build-context` first")
+        refresh_sim_apps_context(ctx)
+        log(f"building {SHARE_TAG} from this checkout's sim apps ({SIM_DIR})")
+        subprocess.run(["docker", "build", "-t", SHARE_TAG, "-f", str(ctx / "Dockerfile"), str(ctx)], check=True)
+    image_id = subprocess.run(["docker", "image", "inspect", SHARE_TAG, "--format", "{{.Id}}"],
+                                         capture_output=True, text=True, check=True).stdout.strip()
+    log(f"saving {SHARE_TAG} to {out / BUNDLE_IMAGE} (several GB, a few minutes)")
+    proc = subprocess.Popen(["docker", "save", SHARE_TAG], stdout=subprocess.PIPE)
+    with gzip.open(out / BUNDLE_IMAGE, "wb", compresslevel=6) as fh:
+        while chunk := proc.stdout.read(1 << 22):
+            fh.write(chunk)
+    if proc.wait():
+        raise SystemExit("docker save failed")
+    log("copying the baseline without credentials and logs")
+    dropped = scrub_dump(BASELINE_DIR / "database.sql.gz", out / "baseline" / "database.sql.gz")
+    for name in BUNDLE_BASELINE[1:]:
+        shutil.copy(BASELINE_DIR / name, out / "baseline" / name)
+    commit = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    files = {}
+    for rel in [BUNDLE_IMAGE] + [f"baseline/{n}" for n in BUNDLE_BASELINE]:
+        files[rel] = {"sha256": sha256_file(out / rel), "bytes": (out / rel).stat().st_size}
+    save_json(out / "bundle.json", {
+        "made_at": dt.datetime.now().isoformat(timespec="seconds"), "repo_commit": commit,
+        "image": {"file": BUNDLE_IMAGE, "tag": SHARE_TAG, "id": image_id}, "site": SITE, "db": SIM_DB,
+        "scrubbed_rows": dropped, "files": files})
+    (out / "README.txt").write_text(
+        "erpsim bundle: the ERPNext simulator for another computer.\n\n"
+        "Install: see docs/SIM-SHARE.md in the MES-x-ERPNext repo (branch V2). In short, from the repo folder:\n"
+        "    python sim/erpsim.py import-bundle <this folder>\n\n"
+        "No passwords or keys are in this folder; the import generates new ones.\n", encoding="utf-8")
+    total = sum(f["bytes"] for f in files.values())
+    log(f"bundle ready at {out}: {total / 1e9:.2f} GB in {time.time() - t0:.0f}s; rows left out: {dropped}")
+
+
+def cmd_import_bundle(args) -> None:
+    """Install the sim from a bundle folder on a computer that has never run it."""
+    src = Path(args.bundle).resolve()
+    meta = json.loads((src / "bundle.json").read_text(encoding="utf-8"))
+    if not args.skip_verify:
+        for rel, f in meta["files"].items():
+            log(f"checking {rel}")
+            if sha256_file(src / rel) != f["sha256"]:
+                raise SystemExit(f"{src / rel} is damaged or incomplete (checksum differs); download it again")
+    r = subprocess.run(["docker", "volume", "inspect", "erpsim_bench_sites"], capture_output=True)
+    if r.returncode == 0 and not args.force:
+        probe = helper({"erpsim_bench_sites": "/v:ro"}, f"test -e /v/{SITE} && echo exists || echo new")
+        if probe.strip() == "exists":
+            raise SystemExit("a sim site is already installed here; use `reset`, or --force to replace it")
+    t0 = time.time()
+    cmd_init(args)
+    log(f"loading the image from {meta['image']['file']} (a few minutes)")
+    subprocess.run(["docker", "load", "-i", str(src / meta["image"]["file"])], check=True)
+    run(["docker", "tag", meta["image"]["tag"], SIM_IMAGE])
+    for name in BUNDLE_BASELINE:
+        shutil.copy(src / "baseline" / name, BASELINE_DIR / name)
+    prepare_empty_site(force=args.force, services=("db", "redis-cache", "redis-queue", "bench"))
+    log("importing the baseline database")
+    stream_into(SIM_DB_CONTAINER, f'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot {SIM_DB}',
+                BASELINE_DIR / "database.sql.gz", gunzip=True)
+    purge_retired_apps_sql()
+    pre_sanitise_sql()
+    for kind in ("public", "private"):    # members are ./sim.localhost/<kind>/files/...
+        stream_into(SIM_BENCH_CONTAINER, f"tar -xf - -C {BENCH}/sites", BASELINE_DIR / f"{kind}-files.tar",
+                    user="frappe")
+    compose("restart", "bench", capture=False)
+    log(f"ping after {wait_ping():.0f}s")
+    run_sanitise_script({**os.environ, **load_env(ENV_FILE)})
+    install_sim_apps()
+    log(f"bench --site {SITE} migrate (brings the baseline up to this image's apps)")
+    r = bench_cmd(f"bench --site {SITE} migrate --skip-search-index", check=False, timeout=3600)
+    if r.returncode:
+        raise SystemExit("migrate failed: " + (r.stdout + r.stderr).decode(errors="replace")[-2000:])
+    bench_cmd(f"bench --site {SITE} execute erpsim_session.mes_oee_setup.ensure_rules", check=False)
+    bench_cmd(f"bench --site {SITE} clear-cache")
+    log("saving this install as the baseline that `reset` restores")
+    cmd_snapshot(args)
+    ensure_sim_employees()
+    log(f"sim installed in {time.time() - t0:.0f}s. Open http://sim.localhost:{SIM_PORT}/sim-console and sign in as "
+        f"Administrator with ERPSIM_ADMIN_PASSWORD from {ENV_FILE}. Next: runner-up, then the MES steps in "
+        "docs/SIM-SHARE.md.")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1374,6 +1541,14 @@ def main() -> None:
     sub.add_parser("runner-down", help="stop the generator runner service").set_defaults(fn=cmd_runner_down)
     s = sub.add_parser("runner-status", help="runner container state and its last log lines")
     s.add_argument("--lines", type=int, default=30); s.set_defaults(fn=cmd_runner_status)
+    s = sub.add_parser("export-bundle", help="pack the sim (image + scrubbed baseline) for another computer")
+    s.add_argument("--out"); s.add_argument("--force", action="store_true")
+    s.add_argument("--skip-build", action="store_true", help=f"save the existing {SHARE_TAG} instead of building it")
+    s.set_defaults(fn=cmd_export_bundle)
+    s = sub.add_parser("import-bundle", help="install the sim from a bundle folder (docs/SIM-SHARE.md)")
+    s.add_argument("bundle"); s.add_argument("--force", action="store_true")
+    s.add_argument("--skip-verify", action="store_true", help="skip the checksum check of the bundle files")
+    s.set_defaults(fn=cmd_import_bundle)
     args = p.parse_args()
     args.fn(args)
 

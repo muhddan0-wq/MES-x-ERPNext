@@ -7,8 +7,8 @@ see the [V2 simulation guide](V2-SIMULATION-GUIDE.md).
 
 | What | Where |
 |---|---|
-| Sim console | http://localhost:8010/sim-console |
-| Sim ERPNext desk (the documents) | http://localhost:8010/app |
+| Sim console | http://sim.localhost:8010/sim-console |
+| Sim ERPNext desk (the documents) | http://sim.localhost:8010/app |
 | Sim MES (AppSmith, OEE) | http://localhost:8082 |
 | Live ERPNext / live MES | 8000 / 8081: **never used by the simulator** |
 
@@ -32,7 +32,7 @@ along every 2 s, so a session runs on its own even when no browser is open.
 
 ## 2. Sign in
 
-Open http://localhost:8010/sim-console. If you are sent to the login page, sign in as `Administrator` with the password
+Open http://sim.localhost:8010/sim-console. If you are sent to the login page, sign in as `Administrator` with the password
 in `ERPSIM_ADMIN_PASSWORD` in `F:\ERPsessions\erpsim\secrets\erpsim.env` (outside git). The password is never written in the repo.
 
 ## 3. Create a session (card "New session")
@@ -76,7 +76,7 @@ Press **Start**. The status changes to RUNNING, and the simulated time starts at
   and "units match ERPNext Job Cards" confirm that the figures add up.
 - Optional, while it runs: on a Work Order, press **Next step** to take one step by hand. Manual stops (DOWN with a
   reason) are taken into the generator's plan; they are listed under "Absorbed manual events".
-- To see the documents, open http://localhost:8010/app/work-order, /job-card and /stock-entry.
+- To see the documents, open http://sim.localhost:8010/app/work-order, /job-card and /stock-entry.
 
 ## 7. When the day is done
 

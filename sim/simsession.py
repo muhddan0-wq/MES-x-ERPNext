@@ -59,7 +59,7 @@ Simulation Centre (Phase 7):
                                 the MES never runs Docker itself
   control-test                  the Phase 7 live test: each control against the sim; ends with an API-requested reset
 
-Live factory monitoring (Phase 8); the console page is http://localhost:8010/sim-console:
+Live factory monitoring (Phase 8); the console page is http://sim.localhost:8010/sim-console:
   monitor [ID]                  machines with time per state, breakdowns, quantities vs ERPNext, materials, cursors
   monitor-test                  the Phase 8 live test: all 9 states, quantities, shortages, cursors; ends with a reset
 

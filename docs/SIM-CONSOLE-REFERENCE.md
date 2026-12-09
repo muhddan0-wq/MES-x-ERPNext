@@ -1,6 +1,6 @@
 # Sim console: full reference
 
-Every control in the sim console (http://localhost:8010/sim-console): what it changes, what it does not, and its
+Every control in the sim console (http://sim.localhost:8010/sim-console): what it changes, what it does not, and its
 limits. For a quick walk-through, read [SIM-CONSOLE-HOWTO.md](SIM-CONSOLE-HOWTO.md) first.
 
 Contents:

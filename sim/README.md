@@ -2,13 +2,16 @@
 
 New here? Start with [`docs/SIMULATOR-GUIDE.md`](../docs/SIMULATOR-GUIDE.md): architecture, setup, configuration, reset and
 recovery, the testing guide and future real-machine integration, with links into this file. To run a simulated day from the browser, follow
-[`docs/SIM-CONSOLE-HOWTO.md`](../docs/SIM-CONSOLE-HOWTO.md).
+[`docs/SIM-CONSOLE-HOWTO.md`](../docs/SIM-CONSOLE-HOWTO.md). To install the simulator on another computer (from a
+bundle made with `erpsim.py export-bundle`), follow [`docs/SIM-SHARE.md`](../docs/SIM-SHARE.md).
 
 A separate Compose project, **`erpsim`**, runs a copy of the live demo's manufacturing data on its own
 MariaDB, redis, network and volumes:
 
 - Site: `sim.localhost`
-- Address: <http://localhost:8010> (also <http://sim.localhost:8010>)
+- Address: <http://sim.localhost:8010> (`http://localhost:8010` also answers, but use `sim.localhost`: browsers
+  share cookies across ports, so on `localhost` the sim and the live ERPNext on 8000 overwrite each other's `sid`
+  login cookie and both keep showing "Session Expired")
 
 The live demo (project `comp_demo`, site `frontend`, port 8000) is only ever **read**: a streamed dump
 and a files tar are taken from it. Nothing is written to it.
@@ -313,12 +316,12 @@ python sim/simsession.py workflow-run MFG-WO-2026-00207 --cycles 2 --reject 1=1
 
 ## Sim console and live monitoring (Phase 8)
 
-The simulator has its own basic UI, served by the sim site itself: **http://localhost:8010/sim-console**. It is a
+The simulator has its own basic UI, served by the sim site itself: **http://sim.localhost:8010/sim-console**. It is a
 test tool for the OEE work, not part of the MES. It lives in the `erpsim_session` app
 (`erpsim_session/www/sim-console.html`), so it exists only where the simulator is installed and is never deployed
 with the MES or its Appsmith app.
 
-- **Sign in** at http://localhost:8010/login as Administrator (password `ERPSIM_ADMIN_PASSWORD` in
+- **Sign in** at http://sim.localhost:8010/login as Administrator (password `ERPSIM_ADMIN_PASSWORD` in
   `secrets/erpsim.env`) or any user with System Manager or Simulation Manager. A guest is redirected to the login.
 - **Buttons:** create (pick Work Orders, speed), start, pause, resume, stop, set speed, reset (two clicks); per Work
   Order "Next step" (with a reject count for produce) and "Run to end"; per machine "Change state…" (every move the
@@ -348,7 +351,7 @@ rule-based suggestions that cite their figures. Details: `docs/SIMULATOR-API.md`
 - **Engine on the sim:** since Phase 11 `mes_oee` is an installed app on `sim.localhost` (`erpsim.py build` copies
   `repos/mes_oee` without its tests into the image's apps; `simsession.py install --migrate` installs it and adds the
   OEE Downtime Rule "Excessive machine set up time", planned up to 30 min, mirroring the sim's setup allowance).
-- **Console:** the OEE card at the top of http://localhost:8010/sim-console (plant tiles against the targets, a row
+- **Console:** the OEE card at the top of http://sim.localhost:8010/sim-console (plant tiles against the targets, a row
   per machine with its ideal cycle time and source, reconciliation tags, loss Pareto, suggestions, setup allowance
   with Recalculate). It refreshes when an event arrives.
 - **CLI:** `python sim/simsession.py oee [ID] [--ws WS] [--allowance MIN] [--at SECONDS] [--json]`.

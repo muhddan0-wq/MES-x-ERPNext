@@ -5,7 +5,7 @@ simulated day and see its OEE in the MES, and how to shut down or start over.
 
 For more detail: [SIM-CONSOLE-HOWTO.md](SIM-CONSOLE-HOWTO.md) (step by step with the console),
 [SIM-CONSOLE-REFERENCE.md](SIM-CONSOLE-REFERENCE.md) (every control), [SIMULATOR-GUIDE.md](SIMULATOR-GUIDE.md)
-(architecture, reset, recovery).
+(architecture, reset, recovery). Installing on another computer: [SIM-SHARE.md](SIM-SHARE.md).
 
 All commands run in PowerShell from the repository root (`MES-x-ERPNext`).
 
@@ -17,12 +17,12 @@ All commands run in PowerShell from the repository root (`MES-x-ERPNext`).
 
 | What | Address | Sign in with |
 |---|---|---|
-| **Sim console** (run and watch a simulated day) | http://localhost:8010/sim-console | `Administrator` / `ERPSIM_ADMIN_PASSWORD` |
-| Sim ERPNext desk | http://localhost:8010/app | same |
-| Sim Work Orders | http://localhost:8010/app/work-order | same |
-| Sim Job Cards | http://localhost:8010/app/job-card | same |
-| Sim Stock Entries | http://localhost:8010/app/stock-entry | same |
-| Sim Downtime Entries | http://localhost:8010/app/downtime-entry | same |
+| **Sim console** (run and watch a simulated day) | http://sim.localhost:8010/sim-console | `Administrator` / `ERPSIM_ADMIN_PASSWORD` |
+| Sim ERPNext desk | http://sim.localhost:8010/app | same |
+| Sim Work Orders | http://sim.localhost:8010/app/work-order | same |
+| Sim Job Cards | http://sim.localhost:8010/app/job-card | same |
+| Sim Stock Entries | http://sim.localhost:8010/app/stock-entry | same |
+| Sim Downtime Entries | http://sim.localhost:8010/app/downtime-entry | same |
 | **Sim MES** (AppSmith, Plant Dashboard with sim OEE) | http://localhost:8082 | `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` |
 
 **One account per person.** ERPNext holds the users and their roles, and the MES login is the same email and
@@ -32,7 +32,9 @@ MES admin, so it signs in to the sim ERPNext desk and the sim MES alike. The sam
 `MES_SAMPLE_PASSWORD`, and their ERPNext role decides what each can do in the MES. A reset restores ERPNext's
 baseline and then puts these accounts back. To do that by hand: `python sim/erpsim.py mes-accounts`.
 
-`http://sim.localhost:8010` works as well as `http://localhost:8010`. Every sim desk page has a red
+Open the sim at `http://sim.localhost:8010`, not `http://localhost:8010`. Browsers share cookies across ports,
+so the sim and the live ERPNext (`http://localhost:8000`) would overwrite each other's login cookie (`sid`) and
+keep showing "Session Expired". On `sim.localhost` each one keeps its own login. Every sim desk page has a red
 **SIMULATION ENVIRONMENT** banner.
 
 Passwords are kept outside git:
@@ -100,7 +102,7 @@ the volumes.
 
 ## 3. Run a simulated day
 
-In the sim console, http://localhost:8010/sim-console:
+In the sim console, http://sim.localhost:8010/sim-console:
 
 1. **New session**: tick the Work Orders to run, give a title (for example `Day 1`), pick a speed (**60×** = one
    shop-floor hour per minute), press **Create**.
@@ -188,7 +190,7 @@ All three keep their data (volumes are never removed). Start again with section 
 
 | What you see | What to do |
 |---|---|
-| http://localhost:8010 does not load | `python sim/erpsim.py up` (common after a reboot, see section 2) |
+| http://sim.localhost:8010 does not load | `python sim/erpsim.py up` (common after a reboot, see section 2) |
 | Console **Runner** line says "failing" or "silent" | `python sim/erpsim.py runner-status`; if the db was down, `up` fixes it |
 | Console sends you to a login page | Sign in as `Administrator` with `ERPSIM_ADMIN_PASSWORD` |
 | Reset sim never finishes (session stuck in RESETTING) | No reset watcher is running: `python sim/simsession.py reset-watch --once` (section 5) |

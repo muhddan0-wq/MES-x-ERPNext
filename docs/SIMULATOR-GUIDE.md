@@ -136,7 +136,7 @@ python sim/simsession.py reset-watch
   - `up` starts the sim; the runner comes up with it.
   - `status` should show `IDLE` with `session_count: 0`. If not, run `python sim/simsession.py reset --stop-active`.
   - `reset-watch` is only needed if you will press Reset in the console. Keep it running in its own terminal.
-  - Then open <http://localhost:8010/sim-console>. Sign in as Administrator; the password is in
+  - Then open <http://sim.localhost:8010/sim-console>. Sign in as Administrator; the password is in
     `secrets\erpsim.env`.
   - [`SIMULATOR-WALKTHROUGH.md`](SIMULATOR-WALKTHROUGH.md) takes it from there.
 
@@ -150,7 +150,7 @@ banner, and the live MES must not be able to reach the sim by mistake.
 |---|---|---|
 | The real factory | the live MES, <http://localhost:8081> | live ERPNext (8000) |
 | Simulated data | the sim MES, <http://localhost:8082> (sign in with `MES_ADMIN_EMAIL` / `MES_ADMIN_PASSWORD` from `mesbox-sim.env`) | the sim (8010) |
-| Simulator controls | the sim console, <http://localhost:8010/sim-console> | the sim (8010) |
+| Simulator controls | the sim console, <http://sim.localhost:8010/sim-console> | the sim (8010) |
 
 - "Switching" means opening the other URL. Both MES copies are the same app: the same pages and the same
   `mes_*` scripts. Each installation keeps its own datasource, which the box installer sets.

@@ -18,7 +18,7 @@ Every step was run on 2026-12-03 and the figures below come from that run. Comma
  you (console buttons / CLI / scenario runner / time-driven generator)
         │  API calls, each one validated
         ▼
- erpsim_session app on the SIM ERPNext (sim.localhost, http://localhost:8010)
+ erpsim_session app on the SIM ERPNext (sim.localhost, http://sim.localhost:8010)
         │  writes, through ERPNext's own methods:
         │    Job Cards (time logs, completed qty, process loss), Stock Entries,
         │    Downtime Entries, MES issues, plus machine and workflow events
@@ -56,8 +56,8 @@ python sim/simsession.py reset --stop-active
 
 ## 2. Open the two windows you will watch
 
-1. **Sim console:** http://localhost:8010/sim-console
-2. **Sim ERPNext desk** (a second tab): http://localhost:8010/app/work-order
+1. **Sim console:** http://sim.localhost:8010/sim-console
+2. **Sim ERPNext desk** (a second tab): http://sim.localhost:8010/app/work-order
 
 Both use the same login: user `Administrator`, with the password in `ERPSIM_ADMIN_PASSWORD` in
 `F:\ERPsessions\erpsim\secrets\erpsim.env`. The password never goes in git or docs.

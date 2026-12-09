@@ -1,4 +1,4 @@
-"""The simulator console (Phase 8): http://localhost:8010/sim-console on the disposable sim site only.
+"""The simulator console (Phase 8): http://sim.localhost:8010/sim-console on the disposable sim site only.
 
 A test tool for the OEE work, not part of the MES: it lives in the erpsim_session app, so it exists only where
 the simulator is installed and is never deployed with the MES. Sign in to the sim site first (System Manager or
