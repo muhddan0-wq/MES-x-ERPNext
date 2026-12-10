@@ -65,6 +65,10 @@
   .pbar.k-availability { background:var(--down); } .pbar.k-performance { background:var(--pri); } .pbar.k-quality { background:#9333ea; }
   ol.sug { margin:0; padding-left:18px; } ol.sug li { margin:4px 0; }
   ol.sug .act { color:var(--mute); }
+  .mes-links { display:flex; gap:14px; align-items:center; flex-wrap:wrap; padding:7px 16px; background:#eef2ff;
+               border-bottom:1px solid var(--line); }
+  .mes-links a { color:var(--pri); text-decoration:none; font-weight:600; }
+  .mes-links a:hover { text-decoration:underline; }
 </style>
 </head>
 <body>
@@ -75,6 +79,18 @@
   <span class="meta">Signed in as {{ sim_user }}</span>
   <span class="live meta" id="h-live">connecting…</span>
 </header>
+<!-- The MES on this same sim site (mes_web app, /mes/<page>): the pages that show what the simulation produces.
+     Same origin, so the console's sign-in carries over. Opened in a new tab to keep the console running. -->
+<nav class="mes-links">
+  <b>MES on this sim</b>
+  <a href="/mes/plant-dashboard" target="mes-plant-dashboard">Plant Dashboard</a>
+  <a href="/mes/work-orders" target="mes-work-orders">Work Orders</a>
+  <a href="/mes/shopfloor" target="mes-shopfloor">Shopfloor</a>
+  <a href="/mes/workstation-queue" target="mes-workstation-queue">Workstation Queue</a>
+  <a href="/mes/schedule-board" target="mes-schedule-board">Schedule Board</a>
+  <span class="meta">·</span>
+  <a href="/app/work-order" target="sim-desk">ERPNext desk</a>
+</nav>
 <div id="notice"></div>
 <main>
   <div id="left"></div>

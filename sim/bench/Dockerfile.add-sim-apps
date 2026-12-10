@@ -1,0 +1,19 @@
+# Thin rebuild of erpsim-bench:v16, for a PC that has the simulator image but not its full build context (the image came
+# from a bundle, so comp_demo-bench:v16.61-live and the copied live apps are not here). It takes the existing image and
+# replaces only the simulator's own apps (sim/apps + repos: erpsim_session, mes_oee, bil_ai, mes_web) with the repo's
+# current code. setup-all.ps1 uses it when the image has no mes_web app; the full build stays `python sim/erpsim.py build`.
+ARG BASE=erpsim-bench:v16-share
+FROM ${BASE}
+USER root
+RUN cd /home/frappe/frappe-bench/apps && rm -rf erpsim_session mes_oee bil_ai mes_web
+COPY --chown=1000:0 sim-apps/ /home/frappe/frappe-bench/apps/
+COPY --chown=1000:0 sim-apps.txt /home/frappe/erpsim-sim-apps.txt
+RUN cd /home/frappe/frappe-bench \
+ && for app in $(cat /home/frappe/erpsim-sim-apps.txt); do \
+      echo "/home/frappe/frappe-bench/apps/$app" > env/lib/python3.14/site-packages/$app.pth; \
+      chown 1000:0 env/lib/python3.14/site-packages/$app.pth; \
+    done
+LABEL erpsim.image="1" erpsim.thin="1"
+USER frappe
+WORKDIR /home/frappe/frappe-bench
+CMD ["/home/frappe/erpsim-start.sh"]

@@ -15,7 +15,9 @@ from mes_web import render
 no_cache = 1
 sitemap = 0
 
-DEFAULT_PAGE = "plant-dashboard"
+# Work Orders, as in AppSmith (its first page). The Plant Dashboard is a wall display with no page menu, so opening
+# /mes there left people with only the station tiles and no way to the other pages.
+DEFAULT_PAGE = "work-orders"
 # Who may open the pages: the roles the MES server scripts accept (planning: Manufacturing *; shopfloor also
 # Maintenance *). The server scripts check again on every call, so this only spares others a page of errors.
 MES_ROLES = {"Manufacturing User", "Manufacturing Manager", "System Manager", "Maintenance User", "Maintenance Manager"}

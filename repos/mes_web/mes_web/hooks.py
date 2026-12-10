@@ -6,7 +6,7 @@ app_email = "mes@example.com"
 app_license = "MIT"
 required_apps = ["frappe"]
 
-# /mes            -> the default page (Plant Dashboard)
+# /mes            -> the default page (Work Orders, as in AppSmith)
 # /mes/<page>     -> one MES page (slug as in AppSmith: work-orders, shopfloor, plant-dashboard ...)
 # Nothing else: no DocTypes, no fixtures, no hooks on documents. The business logic stays in the mes_* API Server
 # Scripts (box/erpnext/server_scripts), which the pages call with the signed-in user's session.

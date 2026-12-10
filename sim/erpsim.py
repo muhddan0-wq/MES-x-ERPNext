@@ -1258,9 +1258,100 @@ def cmd_reset(args) -> None:
             print("  " + d)
         raise SystemExit(2)
     ensure_sim_employees()          # after the baseline check, so the check still matches the saved baseline
+    ensure_install_key()            # before the accounts: they are made with this key
     ensure_sim_accounts()
-    if "mes_web" not in bench_cmd(f"bench --site {SITE} list-apps", check=False).stdout.decode(errors="replace"):
-        log("note: the baseline has no web MES (mes_web); run `mes-web-setup`, then `snapshot` to keep it in the baseline")
+    ensure_sim_api_role()
+    ensure_web_mes_after_reset()
+
+
+# The sim API user (simsession.py, the console's host tools) needs this role: erpsim_session.session.authorize() refuses
+# without it. The session app grants it once at install; a baseline saved without it would refuse every simsession call.
+SIM_API_ROLE_SCRIPT = f'''
+import frappe
+frappe.init(site="{SITE}"); frappe.connect()
+from erpsim_session.guard import assert_simulation_site
+assert_simulation_site()
+frappe.set_user("Administrator")
+user = "{SIM_API_USER}"
+if frappe.db.exists("User", user) and "Simulation Manager" not in frappe.get_roles(user):
+    frappe.get_doc("User", user).add_roles("Simulation Manager")
+    frappe.db.commit()
+    print("sim api role: granted Simulation Manager to " + user)
+else:
+    print("sim api role: ok")
+'''
+
+
+def ensure_sim_api_role() -> None:
+    """Give the sim API user the Simulation Manager role back when the restored baseline lacks it. Idempotent."""
+    r = subprocess.run(["docker", "exec", "-i", "-u", "frappe", SIM_BENCH_CONTAINER, "sh", "-c",
+                        f"cd {BENCH}/sites && ../env/bin/python -"],
+                       input=SIM_API_ROLE_SCRIPT.encode(), capture_output=True)
+    out = (r.stdout.decode(errors="replace") + r.stderr.decode(errors="replace")).strip().splitlines()
+    msg = [line for line in out if "sim api role:" in line]
+    log(msg[-1] if not r.returncode and msg else "WARNING: could not check the sim API user's role: " + " | ".join(out[-3:]))
+
+
+def cmd_ensure_sim(args) -> None:
+    """`ensure-sim`: the post-reset checks on their own (setup-all.ps1 runs it on every start)."""
+    guard_all(need_running=True)
+    ensure_install_key()
+    ensure_sim_api_role()
+    ensure_web_mes_after_reset()
+
+
+def ensure_install_key() -> None:
+    """The sim MES settings file holds an install key for the sim Administrator (mes-init). A baseline saved before
+    that key existed, or after it was rotated, rejects it (HTTP 401), and then the MES logins and server scripts cannot
+    be installed. Test it; when ERPNext refuses it, generate a fresh key and write it into the settings file."""
+    if not MES_ENV.exists():
+        return
+    env = load_env(MES_ENV)
+    guard_mes_env(env)
+    req = urllib.request.Request(f"{SIM_URL}/api/method/frappe.auth.get_logged_user",
+                                 headers={"Authorization": f"token {env.get('ERPNEXT_API_KEY')}:{env.get('ERPNEXT_API_SECRET')}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            if json.loads(resp.read()).get("message") == "Administrator":
+                log("sim install key: ok")
+                return
+    except urllib.error.HTTPError as e:
+        if e.code not in (401, 403):
+            log(f"WARNING: could not test the sim install key (HTTP {e.code})")
+            return
+    r = bench_cmd(f"bench --site {SITE} execute erpsim_session.mes_oee_setup.admin_api_key")
+    keys = json.loads(r.stdout.decode().strip().splitlines()[-1])
+    if not (keys.get("api_key") and keys.get("api_secret")):
+        log("WARNING: could not generate a new sim install key")
+        return
+    lines = MES_ENV.read_text(encoding="utf-8").splitlines()
+    out = []
+    for line in lines:
+        if line.startswith("ERPNEXT_API_KEY="):
+            line = f"ERPNEXT_API_KEY={keys['api_key']}"
+        elif line.startswith("ERPNEXT_API_SECRET="):
+            line = f"ERPNEXT_API_SECRET={keys['api_secret']}"
+        out.append(line)
+    MES_ENV.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+    log(f"sim install key: ERPNext refused the old one; wrote a new key for the sim Administrator to {MES_ENV}")
+
+
+def ensure_web_mes_after_reset() -> None:
+    """A reset restores the baseline; a baseline saved before the web MES existed has no mes_web on the site, so
+    /mes/<page> answers 404. When the image carries mes_web, install it again (mes-web-setup) so the pages never
+    disappear after a reset. `snapshot` afterwards keeps it in the baseline and makes this a no-op."""
+    if "mes_web" in bench_cmd(f"bench --site {SITE} list-apps", check=False).stdout.decode(errors="replace"):
+        return
+    probe = docker_exec(SIM_BENCH_CONTAINER, f"test -f {BENCH}/apps/mes_web/mes_web/hooks.py && echo yes || echo no",
+                        user="frappe").stdout.decode().strip()
+    if probe != "yes" or not MES_ENV.exists():
+        log("note: the baseline has no web MES (mes_web) and this image cannot add it; run `build`, `up`, `mes-web-setup`")
+        return
+    log("the restored baseline has no web MES: installing it again (mes-web-setup); `snapshot` keeps it in the baseline")
+    try:
+        cmd_mes_web_setup(argparse.Namespace(no_browser=True))
+    except SystemExit as e:
+        log(f"WARNING: reinstalling the web MES after the reset failed ({e}); run `python sim/erpsim.py mes-web-setup`")
 
 
 # The sim's shop-floor staff: Voltra needs 20 active employees so concurrent operations can book one each.
@@ -1554,6 +1645,8 @@ def main() -> None:
     s.add_argument("--no-browser", action="store_true"); s.set_defaults(fn=cmd_mes_web_setup)
     s = sub.add_parser("mes-web-verify", help="read-only: web MES pages, no secrets, calls act for the signed-in user")
     s.add_argument("--no-browser", action="store_true"); s.set_defaults(fn=cmd_mes_web_verify)
+    sub.add_parser("ensure-sim", help="what every reset re-checks: the sim API user's role and the web MES on the site "
+                                      "(installs it when missing); idempotent").set_defaults(fn=cmd_ensure_sim)
     sub.add_parser("runner-up", help="start the generator runner service (Phase 12)").set_defaults(fn=cmd_runner_up)
     sub.add_parser("runner-down", help="stop the generator runner service").set_defaults(fn=cmd_runner_down)
     s = sub.add_parser("runner-status", help="runner container state and its last log lines")

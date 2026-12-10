@@ -1,5 +1,8 @@
 # MES in a box
 
+> **On the demo PC (live ERPNext, simulator, web MES on 8010, Lowdefy copilot):** one command,
+> `powershell -ExecutionPolicy Bypass -File .\setup-all.ps1`. Step by step and links: [docs/SETUP-ALL.md](docs/SETUP-ALL.md).
+
 A shop-floor MES for **ERPNext v16**: work orders, production planning, schedule board, capacity,
 workstation queues, shopfloor scanning, machine issues and a plant dashboard. It runs in AppSmith and
 connects to any ERPNext v16 site with an API key.
